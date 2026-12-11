@@ -1,21 +1,33 @@
 import 'package:flutter/material.dart';
+import '../models/app_role.dart';
 import '../models/track.dart';
+import '../services/auth_service.dart';
 import '../services/library_service.dart';
+import '../services/locale_service.dart';
+import '../services/permissions.dart';
 import '../services/player_controller.dart';
 import '../theme/akoryy_theme.dart';
+import '../widgets/responsive_layout.dart';
 import '../widgets/track_artwork.dart';
 import 'artist_screen.dart';
+import 'auth/login_screen.dart';
 import 'import_playlist_screen.dart';
 import 'playlist_detail_screen.dart';
+
+enum _LibrarySort { defaultOrder, byName, byTrackCount }
 
 class PlaylistsScreen extends StatefulWidget {
   final LibraryService library;
   final PlayerController player;
+  final AuthService? auth;
+  final VoidCallback? onOpenSearchTab;
 
   const PlaylistsScreen({
     super.key,
     required this.library,
     required this.player,
+    this.auth,
+    this.onOpenSearchTab,
   });
 
   @override
@@ -23,28 +35,55 @@ class PlaylistsScreen extends StatefulWidget {
 }
 
 class _PlaylistsScreenState extends State<PlaylistsScreen> {
-  int _filter = 0; // 0: Все, 1: Плейлисты, 2: Артисты
+  int _tab = 0; // 0: Все, 1: Плейлисты, 2: Альбомы, 3: Исполнители
+  _LibrarySort _sort = _LibrarySort.defaultOrder;
+
+  List<String> get _tabs => [
+        S.t('Все', 'All'),
+        S.t('Плейлисты', 'Playlists'),
+        S.t('Альбомы', 'Albums'),
+        S.t('Исполнители', 'Artists'),
+      ];
+
+  Future<bool> _checkPlaylistLimit(BuildContext context) async {
+    final limit = playlistLimitFor(widget.auth?.profile);
+    if (limit == null || widget.library.userPlaylistCount < limit) return true;
+    return requireRole(
+      context,
+      user: widget.auth?.profile,
+      requiredRole: AppRole.vibe,
+      featureName: S.t('Неограниченные плейлисты (лимит $limit)', 'Unlimited playlists (limit $limit)'),
+      onOpenAuth: widget.auth == null
+          ? null
+          : () => Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => LoginScreen(auth: widget.auth!),
+                ),
+              ),
+    );
+  }
 
   Future<void> _createPlaylist(BuildContext context) async {
+    if (!await _checkPlaylistLimit(context) || !context.mounted) return;
     final controller = TextEditingController();
     final name = await showDialog<String>(
       context: context,
       builder: (dlgCtx) => AlertDialog(
         backgroundColor: AkoryyColors.surface,
-        title: const Text('Новый плейлист'),
+        title: Text(S.t('Новый плейлист', 'New playlist')),
         content: TextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'Название плейлиста'),
+          decoration: InputDecoration(hintText: S.t('Название плейлиста', 'Playlist name')),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dlgCtx),
-            child: const Text('Отмена'),
+            child: Text(S.t('Отмена', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dlgCtx, controller.text),
-            child: const Text('Создать'),
+            child: Text(S.t('Создать', 'Create')),
           ),
         ],
       ),
@@ -54,193 +93,379 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
     }
   }
 
-  void _openImportScreen(BuildContext context) {
+  Future<void> _openImportScreen(BuildContext context) async {
+    if (!await _checkPlaylistLimit(context) || !context.mounted) return;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ImportPlaylistScreen(
           musicService: widget.player.musicService,
           library: widget.library,
+          auth: widget.auth,
         ),
       ),
     );
   }
 
+  void _openSortSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AkoryyColors.bg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        Widget row(IconData icon, String label, _LibrarySort value) {
+          final active = _sort == value;
+          return InkWell(
+            onTap: () {
+              setState(() => _sort = value);
+              Navigator.pop(ctx);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+              child: Row(
+                children: [
+                  Icon(
+                    icon,
+                    size: 20,
+                    color: active
+                        ? AkoryyColors.textPrimary
+                        : AkoryyColors.textSecondary,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (active)
+                    Icon(
+                      Icons.check_rounded,
+                      size: 20,
+                      color: AkoryyColors.accent,
+                    ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: AkoryyColors.border,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                Container(
+                  decoration: BoxDecoration(
+                    color: AkoryyColors.surface,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: AkoryyColors.border),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      row(Icons.sort_rounded, S.t('По умолчанию', 'Default'),
+                          _LibrarySort.defaultOrder),
+                      row(Icons.sort_by_alpha_rounded, S.t('По названию', 'By title'),
+                          _LibrarySort.byName),
+                      row(Icons.format_list_numbered_rounded,
+                          S.t('По числу треков', 'By track count'), _LibrarySort.byTrackCount),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  List<Playlist> _sortedPlaylists(List<Playlist> source) {
+    final userPls = source.where((p) => !p.isSystem).toList();
+    switch (_sort) {
+      case _LibrarySort.byName:
+        userPls.sort(
+            (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+        break;
+      case _LibrarySort.byTrackCount:
+        userPls.sort((a, b) => b.tracks.length.compareTo(a.tracks.length));
+        break;
+      case _LibrarySort.defaultOrder:
+        break;
+    }
+    return userPls;
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.library,
+      listenable: Listenable.merge([widget.library, LocaleService.instance]),
       builder: (context, _) {
-        final playlists = widget.library.playlists;
         final liked = widget.library.likedPlaylist;
         final offlineCount = widget.library.offlineTracks.length;
+        final userPlaylists = _sortedPlaylists(widget.library.playlists);
         final artists = widget.library.likedArtists;
 
-        final showPlaylists = _filter == 0 || _filter == 1;
-        final showArtists = _filter == 0 || _filter == 2;
+        final showSystemAndPlaylists = _tab == 0 || _tab == 1;
+        final showArtists = _tab == 0 || _tab == 3;
+        final isAlbumsOnly = _tab == 2;
 
         final gridItems = <Widget>[
-          if (showPlaylists)
-            ...playlists.map((pl) => _GridPlaylistTile(
-                  playlist: pl,
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => PlaylistDetailScreen(
-                          playlist: pl,
-                          library: widget.library,
-                          player: widget.player,
-                        ),
+          if (showSystemAndPlaylists) ...[
+            _SystemSquareCard(
+              icon: Icons.favorite_rounded,
+              title: S.t('Любимые', 'Liked'),
+              subtitle: '${liked.tracks.length} ${S.t('треков', 'tracks')}',
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => PlaylistDetailScreen(
+                      playlist: liked,
+                      library: widget.library,
+                      player: widget.player,
+                    ),
+                  ),
+                );
+              },
+            ),
+            _SystemSquareCard(
+              icon: Icons.download_rounded,
+              title: S.t('Скачанные', 'Downloads'),
+              subtitle: '$offlineCount ${S.t('треков', 'tracks')}',
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => PlaylistDetailScreen(
+                      isOfflineView: true,
+                      library: widget.library,
+                      player: widget.player,
+                    ),
+                  ),
+                );
+              },
+            ),
+            ...userPlaylists.map(
+              (pl) => _GridPlaylistTile(
+                playlist: pl,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => PlaylistDetailScreen(
+                        playlist: pl,
+                        library: widget.library,
+                        player: widget.player,
                       ),
-                    );
-                  },
-                )),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
           if (showArtists)
-            ...artists.map((artist) => _GridArtistTile(
-                  artist: artist,
-                  onTap: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => ArtistScreen(
-                          initialProfile: artist,
-                          artistName: artist.name,
-                          artistId: artist.id,
-                          musicService: widget.player.musicService,
-                          library: widget.library,
-                          player: widget.player,
-                        ),
+            ...artists.map(
+              (artist) => _GridArtistTile(
+                artist: artist,
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => ArtistScreen(
+                        initialProfile: artist,
+                        artistName: artist.name,
+                        artistId: artist.id,
+                        musicService: widget.player.musicService,
+                        library: widget.library,
+                        player: widget.player,
                       ),
-                    );
-                  },
-                )),
+                    ),
+                  );
+                },
+              ),
+            ),
         ];
 
         return SafeArea(
-          child: ListView(
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(18, 16, 18, 24),
-            children: [
-              // Верхние карточки: «Понравившиеся» и «Скачанные»
-              SizedBox(
-                height: 112,
+          child: ResponsiveCenter(
+            maxWidth: DesktopLayout.contentMaxWidth,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+              // Top action bar: [Sort pill] ... [Import] [Search] [+]
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
                 child: Row(
                   children: [
-                    Expanded(
-                      flex: 3,
-                      child: _TopFeatureCard(
-                        icon: Icons.favorite_rounded,
-                        title: 'Понравившиеся',
-                        subtitle: '${liked.tracks.length} треков',
-                        highlighted: true,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => PlaylistDetailScreen(
-                                playlist: liked,
-                                library: widget.library,
-                                player: widget.player,
-                              ),
-                            ),
-                          );
-                        },
+                    GestureDetector(
+                      onTap: _openSortSheet,
+                      child: Container(
+                        height: 40,
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: AkoryyColors.surface,
+                          borderRadius: BorderRadius.circular(22),
+                          border: Border.all(color: AkoryyColors.border),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.sort_rounded, size: 18),
+                            SizedBox(width: 8),
+                            Icon(Icons.swap_vert_rounded, size: 18),
+                          ],
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 2,
-                      child: _TopFeatureCard(
-                        icon: Icons.download_rounded,
-                        title: 'Скачанные',
-                        subtitle: '$offlineCount треков',
-                        highlighted: false,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) => PlaylistDetailScreen(
-                                isOfflineView: true,
-                                library: widget.library,
-                                player: widget.player,
+                    const Spacer(),
+                    if (widget.auth?.isLoggedIn == true) ...[
+                      _CircleActionButton(
+                        icon: Icons.sync_rounded,
+                        tooltip: S.t('Синхронизировать с облаком', 'Sync with cloud'),
+                        onTap: () async {
+                          await widget.library.syncNow();
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                duration: const Duration(milliseconds: 1400),
+                                content: Text(
+                                  S.t('Медиатека синхронизирована',
+                                      'Library synced with cloud'),
+                                ),
                               ),
-                            ),
-                          );
+                            );
+                          }
                         },
                       ),
-                    ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 14),
-
-              // Ряд действий и фильтров: (+), (Импорт), [Все] [Плейлисты] [Артисты]
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
-                child: Row(
-                  children: [
-                    _CircleActionButton(
-                      icon: Icons.add_rounded,
-                      tooltip: 'Создать плейлист',
-                      onTap: () => _createPlaylist(context),
-                    ),
-                    const SizedBox(width: 8),
+                      const SizedBox(width: 8),
+                    ],
                     _CircleActionButton(
                       icon: Icons.cloud_download_outlined,
-                      tooltip: 'Импорт',
+                      tooltip: S.t('Импорт плейлиста', 'Import playlist'),
                       onTap: () => _openImportScreen(context),
                     ),
-                    const SizedBox(width: 10),
-                    _FilterPill(
-                      label: 'Все',
-                      selected: _filter == 0,
-                      onTap: () => setState(() => _filter = 0),
-                    ),
+                    if (widget.onOpenSearchTab != null) ...[
+                      const SizedBox(width: 8),
+                      _CircleActionButton(
+                        icon: Icons.search_rounded,
+                        tooltip: S.t('Поиск', 'Search'),
+                        onTap: widget.onOpenSearchTab!,
+                      ),
+                    ],
                     const SizedBox(width: 8),
-                    _FilterPill(
-                      label: 'Плейлисты',
-                      selected: _filter == 1,
-                      onTap: () => setState(() => _filter = 1),
-                    ),
-                    const SizedBox(width: 8),
-                    _FilterPill(
-                      label: 'Артисты',
-                      selected: _filter == 2,
-                      onTap: () => setState(() => _filter = 2),
+                    _CircleActionButton(
+                      icon: Icons.add_rounded,
+                      tooltip: S.t('Создать плейлист', 'Create playlist'),
+                      onTap: () => _createPlaylist(context),
                     ),
                   ],
                 ),
               ),
 
-              const SizedBox(height: 16),
-
-              if (gridItems.isEmpty)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 48),
-                  child: Center(
-                    child: Text(
-                      _filter == 2
-                          ? 'Лайкай авторов, и они появятся здесь'
-                          : 'Пока нет плейлистов',
-                      style: const TextStyle(
-                        color: AkoryyColors.textSecondary,
-                        fontSize: 14,
+              // Editorial large text tabs: Все | Плейлисты | Альбомы | Исполнители
+              SizedBox(
+                height: 40,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  itemCount: _tabs.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 18),
+                  itemBuilder: (context, idx) {
+                    final active = _tab == idx;
+                    return GestureDetector(
+                      onTap: () => setState(() => _tab = idx),
+                      child: Center(
+                        child: AnimatedDefaultTextStyle(
+                          duration: const Duration(milliseconds: 160),
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: -0.5,
+                            color: active
+                                ? AkoryyColors.textPrimary
+                                : AkoryyColors.textSecondary.withValues(alpha: 0.55),
+                          ),
+                          child: Text(_tabs[idx]),
+                        ),
                       ),
-                    ),
-                  ),
-                )
-              else
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 16,
-                    childAspectRatio: 0.78,
-                  ),
-                  itemCount: gridItems.length,
-                  itemBuilder: (_, idx) => gridItems[idx],
+                    );
+                  },
                 ),
+              ),
+
+              const SizedBox(height: 12),
+
+              Expanded(
+                child: isAlbumsOnly
+                    ? Center(
+                        child: Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Text(
+                            S.t('Сохранённые альбомы появятся здесь по мере прослушивания', 'Saved albums will appear here as you listen'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: AkoryyColors.textSecondary,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                      )
+                    : gridItems.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(32),
+                              child: Text(
+                                _tab == 3
+                                    ? S.t('Лайкайте исполнителей, и они появятся здесь', 'Like artists and they will appear here')
+                                    : S.t('Пока нет плейлистов', 'No playlists yet'),
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: AkoryyColors.textSecondary,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                          )
+                        : LayoutBuilder(
+                            builder: (context, constraints) {
+                              final maxExtent =
+                                  constraints.maxWidth >= 900 ? 220.0 : 195.0;
+                              return GridView.builder(
+                                physics: const BouncingScrollPhysics(),
+                                padding: EdgeInsets.fromLTRB(
+                                  DesktopLayout.horizontalPadding(context),
+                                  4,
+                                  DesktopLayout.horizontalPadding(context),
+                                  28,
+                                ),
+                                gridDelegate:
+                                    SliverGridDelegateWithMaxCrossAxisExtent(
+                                  maxCrossAxisExtent: maxExtent,
+                                  crossAxisSpacing: 14,
+                                  mainAxisSpacing: 18,
+                                  childAspectRatio: 0.78,
+                                ),
+                                itemCount: gridItems.length,
+                                itemBuilder: (_, idx) => gridItems[idx],
+                              );
+                            },
+                          ),
+              ),
             ],
+            ),
           ),
         );
       },
@@ -248,62 +473,64 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
   }
 }
 
-class _TopFeatureCard extends StatelessWidget {
+class _SystemSquareCard extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
-  final bool highlighted;
   final VoidCallback onTap;
 
-  const _TopFeatureCard({
+  const _SystemSquareCard({
     required this.icon,
     required this.title,
     required this.subtitle,
-    required this.highlighted,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return GestureDetector(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: highlighted ? AkoryyColors.elevated : AkoryyColors.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: AkoryyColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Icon(icon, size: 24, color: AkoryyColors.textPrimary),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AkoryyColors.textSecondary,
-                  ),
-                ),
-              ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AspectRatio(
+            aspectRatio: 1,
+            child: Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AkoryyColors.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: AkoryyColors.border),
+              ),
+              alignment: Alignment.bottomLeft,
+              child: Icon(
+                icon,
+                size: 32,
+                color: AkoryyColors.textPrimary,
+              ),
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12,
+              color: AkoryyColors.textSecondary,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -324,57 +551,18 @@ class _CircleActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: GestureDetector(
+      child: InkWell(
         onTap: onTap,
+        borderRadius: BorderRadius.circular(22),
         child: Container(
-          width: 44,
-          height: 44,
+          width: 40,
+          height: 40,
           decoration: BoxDecoration(
             color: AkoryyColors.surface,
             shape: BoxShape.circle,
             border: Border.all(color: AkoryyColors.border),
           ),
-          child: Icon(icon, size: 21, color: AkoryyColors.textPrimary),
-        ),
-      ),
-    );
-  }
-}
-
-class _FilterPill extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _FilterPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        height: 44,
-        padding: const EdgeInsets.symmetric(horizontal: 18),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? AkoryyColors.accent : AkoryyColors.surface,
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(
-            color: selected ? AkoryyColors.accent : AkoryyColors.border,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: selected ? AkoryyColors.bg : AkoryyColors.textPrimary,
-          ),
+          child: Icon(icon, size: 20, color: AkoryyColors.textPrimary),
         ),
       ),
     );
@@ -392,39 +580,47 @@ class _GridPlaylistTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isLiked = playlist.id == LibraryService.likedPlaylistId;
-    final previewTrack =
-        playlist.tracks.isNotEmpty ? playlist.tracks.first : null;
+    final covers = playlist.tracks.take(4).toList();
 
     return GestureDetector(
       onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
+          AspectRatio(
+            aspectRatio: 1,
             child: Container(
-              width: double.infinity,
+              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 color: AkoryyColors.surface,
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: AkoryyColors.border),
               ),
-              clipBehavior: Clip.antiAlias,
-              child: previewTrack != null
-                  ? LayoutBuilder(
-                      builder: (context, c) => TrackArtwork(
-                        track: previewTrack,
-                        size: c.maxWidth,
-                        borderRadius: 18,
+              child: covers.isEmpty
+                  ? Center(
+                      child: Icon(
+                        Icons.playlist_play_rounded,
+                        size: 40,
+                        color: AkoryyColors.textSecondary,
                       ),
                     )
-                  : Icon(
-                      isLiked
-                          ? Icons.favorite_rounded
-                          : Icons.queue_music_rounded,
-                      size: 40,
-                      color: AkoryyColors.textSecondary,
-                    ),
+                  : covers.length < 4
+                      ? TrackArtwork(
+                          track: covers.first,
+                          size: 200,
+                          borderRadius: 0,
+                        )
+                      : GridView.count(
+                          crossAxisCount: 2,
+                          physics: const NeverScrollableScrollPhysics(),
+                          children: covers
+                              .map((t) => TrackArtwork(
+                                    track: t,
+                                    size: 100,
+                                    borderRadius: 0,
+                                  ))
+                              .toList(),
+                        ),
             ),
           ),
           const SizedBox(height: 8),
@@ -434,12 +630,13 @@ class _GridPlaylistTile extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 15,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w800,
             ),
           ),
+          const SizedBox(height: 2),
           Text(
-            '${playlist.tracks.length} треков',
-            style: const TextStyle(
+            '${playlist.tracks.length} ${S.t('треков', 'tracks')}',
+            style: TextStyle(
               fontSize: 12,
               color: AkoryyColors.textSecondary,
             ),
@@ -464,31 +661,30 @@ class _GridArtistTile extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Container(
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: AkoryyColors.surface,
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: AkoryyColors.border),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: artist.avatarUrl != null && artist.avatarUrl!.isNotEmpty
+          AspectRatio(
+            aspectRatio: 1,
+            child: ClipOval(
+              child: artist.avatarUrl != null
                   ? Image.network(
                       artist.avatarUrl!,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => const Icon(
+                      errorBuilder: (_, _, _) => Container(
+                        color: AkoryyColors.surface,
+                        child: Icon(
+                          Icons.person_rounded,
+                          size: 40,
+                          color: AkoryyColors.textSecondary,
+                        ),
+                      ),
+                    )
+                  : Container(
+                      color: AkoryyColors.surface,
+                      child: Icon(
                         Icons.person_rounded,
                         size: 40,
                         color: AkoryyColors.textSecondary,
                       ),
-                    )
-                  : const Icon(
-                      Icons.person_rounded,
-                      size: 40,
-                      color: AkoryyColors.textSecondary,
                     ),
             ),
           ),
@@ -497,13 +693,15 @@ class _GridArtistTile extends StatelessWidget {
             artist.name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
             ),
           ),
-          const Text(
-            'Артист • SoundCloud',
+          const SizedBox(height: 2),
+          Text(
+            S.t('Исполнитель', 'Artist'),
             style: TextStyle(
               fontSize: 12,
               color: AkoryyColors.textSecondary,

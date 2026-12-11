@@ -4,12 +4,17 @@ import '../models/track.dart';
 import '../services/library_service.dart';
 import '../services/player_controller.dart';
 import '../theme/akoryy_theme.dart';
+import '../widgets/desktop_player_bar.dart';
 import '../widgets/full_player_sheet.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/responsive_layout.dart';
 import '../widgets/track_options_sheet.dart';
 import '../widgets/track_tile.dart';
+import '../services/locale_service.dart';
 
-class PlaylistDetailScreen extends StatelessWidget {
+enum _TrackSortMode { defaultOrder, byTitle, byArtist, byDuration }
+
+class PlaylistDetailScreen extends StatefulWidget {
   final Playlist? playlist;
   final bool isOfflineView;
   final bool isRecentView;
@@ -24,6 +29,140 @@ class PlaylistDetailScreen extends StatelessWidget {
     required this.library,
     required this.player,
   });
+
+  @override
+  State<PlaylistDetailScreen> createState() => _PlaylistDetailScreenState();
+}
+
+class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
+  _TrackSortMode _sortMode = _TrackSortMode.defaultOrder;
+  bool _showSearch = false;
+  final TextEditingController _searchCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<TrackItem> _applySortAndFilter(List<TrackItem> raw) {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    var list = q.isEmpty
+        ? List<TrackItem>.from(raw)
+        : raw
+            .where((t) =>
+                t.title.toLowerCase().contains(q) ||
+                t.artist.toLowerCase().contains(q))
+            .toList();
+
+    switch (_sortMode) {
+      case _TrackSortMode.byTitle:
+        list.sort(
+            (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
+        break;
+      case _TrackSortMode.byArtist:
+        list.sort(
+            (a, b) => a.artist.toLowerCase().compareTo(b.artist.toLowerCase()));
+        break;
+      case _TrackSortMode.byDuration:
+        list.sort((a, b) => a.durationSec.compareTo(b.durationSec));
+        break;
+      case _TrackSortMode.defaultOrder:
+        break;
+    }
+    return list;
+  }
+
+  void _openSortSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AkoryyColors.bg,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        Widget item(IconData icon, String label, _TrackSortMode mode) {
+          final active = _sortMode == mode;
+          return InkWell(
+            onTap: () {
+              setState(() => _sortMode = mode);
+              Navigator.pop(ctx);
+            },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+              child: Row(
+                children: [
+                  Icon(
+                    icon,
+                    size: 20,
+                    color: active
+                        ? AkoryyColors.textPrimary
+                        : AkoryyColors.textSecondary,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (active)
+                    Icon(
+                      Icons.check_rounded,
+                      size: 20,
+                      color: AkoryyColors.accent,
+                    ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: AkoryyColors.border,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                Container(
+                  decoration: BoxDecoration(
+                    color: AkoryyColors.surface,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: AkoryyColors.border),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      item(Icons.sort_rounded, S.t('По умолчанию', 'Default'),
+                          _TrackSortMode.defaultOrder),
+                      item(Icons.title_rounded, S.t('Название', 'Title'),
+                          _TrackSortMode.byTitle),
+                      item(Icons.person_outline_rounded, S.t('Исполнитель', 'Artist'),
+                          _TrackSortMode.byArtist),
+                      item(Icons.schedule_rounded, S.t('Длительность', 'Duration'),
+                          _TrackSortMode.byDuration),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   void _openPlaylistSheet(
     BuildContext context,
@@ -44,38 +183,35 @@ class PlaylistDetailScreen extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(
-                    color: AkoryyColors.border,
-                    borderRadius: BorderRadius.circular(4),
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: AkoryyColors.border,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
                   ),
                 ),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: AkoryyColors.surface,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: AkoryyColors.border),
-                  ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         title,
                         style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w800,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w900,
                         ),
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 2),
                       Text(
-                        '${tracks.length} треков',
-                        style: const TextStyle(
+                        '${tracks.length} ${S.t('треков', 'tracks')}',
+                        style: TextStyle(
                           fontSize: 13,
                           color: AkoryyColors.textSecondary,
                         ),
@@ -83,52 +219,96 @@ class PlaylistDetailScreen extends StatelessWidget {
                     ],
                   ),
                 ),
+                const SizedBox(height: 14),
+                // Dual Play / Shuffle capsule
+                Container(
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: AkoryyColors.surface,
+                    borderRadius: BorderRadius.circular(26),
+                    border: Border.all(color: AkoryyColors.border),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: const BorderRadius.horizontal(
+                            left: Radius.circular(26),
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheetCtx);
+                            if (tracks.isNotEmpty) {
+                              widget.player.playTrack(
+                                tracks.first,
+                                fromList: tracks,
+                                contextTitle: title,
+                                isLikedContext:
+                                    widget.playlist?.id == LibraryService.likedPlaylistId,
+                              );
+                            }
+                          },
+                          child: const Center(
+                            child: Icon(Icons.play_arrow_outlined, size: 26),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 24,
+                        color: AkoryyColors.border,
+                      ),
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: const BorderRadius.horizontal(
+                            right: Radius.circular(26),
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheetCtx);
+                            if (tracks.isNotEmpty) {
+                              if (!widget.player.isShuffle) {
+                                widget.player.toggleShuffle();
+                              }
+                              widget.player.playTrack(
+                                tracks.first,
+                                fromList: tracks,
+                                contextTitle: title,
+                                isLikedContext:
+                                    widget.playlist?.id == LibraryService.likedPlaylistId,
+                              );
+                            }
+                          },
+                          child: const Center(
+                            child: Icon(Icons.shuffle_rounded, size: 22),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 const SizedBox(height: 12),
-                _SheetRow(
-                  icon: Icons.play_arrow_rounded,
-                  label: 'Слушать',
-                  onTap: () {
-                    Navigator.pop(sheetCtx);
-                    if (tracks.isNotEmpty) {
-                      player.playTrack(tracks.first, fromList: tracks);
-                    }
-                  },
-                ),
-                const SizedBox(height: 8),
-                _SheetRow(
-                  icon: Icons.shuffle_rounded,
-                  label: 'Перемешать',
-                  onTap: () {
-                    Navigator.pop(sheetCtx);
-                    if (tracks.isNotEmpty) {
-                      if (!player.isShuffle) player.toggleShuffle();
-                      player.playTrack(tracks.first, fromList: tracks);
-                    }
-                  },
-                ),
                 if (currentPlaylist != null && !currentPlaylist.isSystem) ...[
-                  const SizedBox(height: 8),
                   _SheetRow(
                     icon: Icons.edit_outlined,
-                    label: 'Переименовать',
+                    label: S.t('Переименовать', 'Rename'),
                     onTap: () {
                       Navigator.pop(sheetCtx);
                       _promptRename(context, currentPlaylist);
                     },
                   ),
+                  const SizedBox(height: 8),
                 ],
-                const SizedBox(height: 8),
                 _SheetRow(
                   icon: Icons.copy_rounded,
-                  label: 'Экспорт списком (Текст)',
+                  label: S.t('Сохранить списком (Текст)', 'Copy as text list'),
                   onTap: () async {
-                    final text = library.exportPlaylistAsText(title, tracks);
+                    final text =
+                        widget.library.exportPlaylistAsText(title, tracks);
                     await Clipboard.setData(ClipboardData(text: text));
                     if (sheetCtx.mounted) Navigator.pop(sheetCtx);
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Список треков скопирован'),
+                        SnackBar(
+                          content: Text(S.t('Список треков скопирован', 'Track list copied')),
                         ),
                       );
                     }
@@ -137,16 +317,16 @@ class PlaylistDetailScreen extends StatelessWidget {
                 const SizedBox(height: 8),
                 _SheetRow(
                   icon: Icons.code_rounded,
-                  label: 'Экспорт кодом (akoryy)',
+                  label: S.t('Экспорт кодом (akoryy)', 'Export code (akoryy)'),
                   onTap: () async {
                     final jsonStr =
-                        library.exportPlaylistAsJson(title, tracks);
+                        widget.library.exportPlaylistAsJson(title, tracks);
                     await Clipboard.setData(ClipboardData(text: jsonStr));
                     if (sheetCtx.mounted) Navigator.pop(sheetCtx);
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Код плейлиста скопирован'),
+                        SnackBar(
+                          content: Text(S.t('Код плейлиста скопирован', 'Playlist code copied')),
                         ),
                       );
                     }
@@ -156,11 +336,11 @@ class PlaylistDetailScreen extends StatelessWidget {
                   const SizedBox(height: 8),
                   _SheetRow(
                     icon: Icons.delete_outline_rounded,
-                    label: 'Удалить',
+                    label: S.t('Удалить', 'Delete'),
                     color: AkoryyColors.danger,
                     onTap: () async {
                       Navigator.pop(sheetCtx);
-                      await library.deletePlaylist(currentPlaylist.id);
+                      await widget.library.deletePlaylist(currentPlaylist.id);
                       if (context.mounted) Navigator.pop(context);
                     },
                   ),
@@ -179,105 +359,564 @@ class PlaylistDetailScreen extends StatelessWidget {
       context: context,
       builder: (dlgCtx) => AlertDialog(
         backgroundColor: AkoryyColors.surface,
-        title: const Text('Переименовать'),
+        title: Text(S.t('Переименовать', 'Rename')),
         content: TextField(controller: controller, autofocus: true),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dlgCtx),
-            child: const Text('Отмена'),
+            child: Text(S.t('Отмена', 'Cancel')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dlgCtx, controller.text),
-            child: const Text('Сохранить'),
+            child: Text(S.t('Сохранить', 'Save')),
           ),
         ],
       ),
     );
     if (name != null && name.trim().isNotEmpty) {
-      await library.renamePlaylist(pl.id, name);
+      await widget.library.renamePlaylist(pl.id, name);
     }
+  }
+
+  Future<void> _handleDownloadAll(
+    BuildContext context,
+    List<TrackItem> tracks,
+    String batchId,
+  ) async {
+    if (tracks.isEmpty) return;
+
+    if (widget.player.isBatchDownloading &&
+        widget.player.batchDownloadId == batchId) {
+      widget.player.cancelBatchDownload();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              S.t('Останавливаем загрузку...', 'Stopping download...'),
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    if (widget.player.isDownloading || widget.player.isBatchDownloading) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              S.t(
+                'Дождитесь окончания текущей загрузки',
+                'Wait for the current download to finish',
+              ),
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
+    final res = await widget.player.downloadTracks(tracks, batchId: batchId);
+    if (res == null || !context.mounted) return;
+
+    final String msg;
+    if (res.downloaded == 0 && res.failed == 0 && !res.cancelled) {
+      msg = S.t(
+        'Все треки уже скачаны в локальные',
+        'All tracks are already downloaded locally',
+      );
+    } else if (res.cancelled) {
+      msg = S.t(
+        'Загрузка отменена · скачано: ${res.downloaded}',
+        'Download cancelled · saved: ${res.downloaded}',
+      );
+    } else if (res.failed > 0) {
+      msg = S.t(
+        'Скачано: ${res.downloaded}, не удалось: ${res.failed}',
+        'Downloaded: ${res.downloaded}, failed: ${res.failed}',
+      );
+    } else {
+      msg = S.t(
+        'Скачано в локальные: ${res.downloaded}',
+        'Downloaded locally: ${res.downloaded}',
+      );
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  Widget _buildDownloadAllButton(
+    BuildContext context,
+    List<TrackItem> tracks,
+    String batchId, {
+    required double height,
+    bool expand = false,
+  }) {
+    final isDownloadingThisBatch = widget.player.isBatchDownloading &&
+        widget.player.batchDownloadId == batchId;
+    final downloadedCount = tracks
+        .where((t) => t.isDownloaded || widget.library.isDownloaded(t.id))
+        .length;
+    final allDownloaded =
+        tracks.isNotEmpty && downloadedCount == tracks.length;
+
+    final button = SizedBox(
+      height: height,
+      width: expand ? double.infinity : null,
+      child: OutlinedButton.icon(
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          backgroundColor: isDownloadingThisBatch
+              ? AkoryyColors.accent.withValues(alpha: 0.12)
+              : AkoryyColors.surface,
+          foregroundColor: allDownloaded || isDownloadingThisBatch
+              ? AkoryyColors.accent
+              : AkoryyColors.textPrimary,
+          side: BorderSide(
+            color: allDownloaded || isDownloadingThisBatch
+                ? AkoryyColors.accent.withValues(alpha: 0.6)
+                : AkoryyColors.border,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(height / 2),
+          ),
+        ),
+        onPressed: tracks.isEmpty
+            ? null
+            : () => _handleDownloadAll(context, tracks, batchId),
+        icon: isDownloadingThisBatch
+            ? SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AkoryyColors.accent,
+                ),
+              )
+            : Icon(
+                allDownloaded
+                    ? Icons.download_done_rounded
+                    : Icons.download_rounded,
+                size: 20,
+              ),
+        label: Text(
+          isDownloadingThisBatch
+              ? S.t(
+                  'Отмена (${widget.player.batchDownloadCompleted}/${widget.player.batchDownloadTotal})',
+                  'Cancel (${widget.player.batchDownloadCompleted}/${widget.player.batchDownloadTotal})',
+                )
+              : allDownloaded
+                  ? S.t('Все скачаны', 'All downloaded')
+                  : S.t('Скачать все', 'Download all'),
+          style: const TextStyle(fontWeight: FontWeight.w700),
+        ),
+      ),
+    );
+    return button;
+  }
+
+  Widget _buildBatchProgressBanner(String batchId) {
+    final isDownloadingThisBatch = widget.player.isBatchDownloading &&
+        widget.player.batchDownloadId == batchId;
+    if (!isDownloadingThisBatch) return const SizedBox.shrink();
+
+    final currentTitle = widget.player.batchCurrentTrackTitle ?? '';
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AkoryyColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AkoryyColors.accent.withValues(alpha: 0.4),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  currentTitle.isEmpty
+                      ? S.t('Скачивание плейлиста...', 'Downloading playlist...')
+                      : '${S.t('Скачивание', 'Downloading')}: $currentTitle',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: AkoryyColors.textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${widget.player.batchDownloadCompleted}/${widget.player.batchDownloadTotal}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: AkoryyColors.accent,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: widget.player.batchDownloadFraction,
+              minHeight: 4,
+              backgroundColor: AkoryyColors.elevated,
+              valueColor: AlwaysStoppedAnimation<Color>(AkoryyColors.accent),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([library, player]),
+      listenable: Listenable.merge([widget.library, widget.player]),
       builder: (context, _) {
-        final Playlist? currentPlaylist =
-            isOfflineView || isRecentView || playlist == null
-                ? null
-                : library.playlists.firstWhere(
-                    (p) => p.id == playlist!.id,
-                    orElse: () => playlist!,
-                  );
+        final Playlist? currentPlaylist = widget.isOfflineView ||
+                widget.isRecentView ||
+                widget.playlist == null
+            ? null
+            : widget.library.playlists.firstWhere(
+                (p) => p.id == widget.playlist!.id,
+                orElse: () => widget.playlist!,
+              );
 
-        final String title = isOfflineView
-            ? 'Скачанные'
-            : isRecentView
-                ? 'Недавние'
+        final String title = widget.isOfflineView
+            ? S.t('Скачанные', 'Downloaded')
+            : widget.isRecentView
+                ? S.t('Недавние', 'Recent')
                 : (currentPlaylist?.name ?? '');
-        final List<TrackItem> tracks = isOfflineView
-            ? library.offlineTracks
-            : isRecentView
-                ? library.recentTracks
+        final List<TrackItem> rawTracks = widget.isOfflineView
+            ? widget.library.offlineTracks
+            : widget.isRecentView
+                ? widget.library.recentTracks
                 : (currentPlaylist?.tracks ?? []);
+        final tracks = _applySortAndFilter(rawTracks);
         final isLikedPlaylist =
             currentPlaylist?.id == LibraryService.likedPlaylistId;
 
+        final isDesktop = MediaQuery.sizeOf(context).width >= 840;
+
         return Scaffold(
-          bottomNavigationBar: SafeArea(
-            top: false,
-            child: MiniPlayer(
-              player: player,
-              onTap: () => openFullPlayer(
-                context: context,
-                player: player,
-                library: library,
-              ),
-            ),
-          ),
+          bottomNavigationBar: isDesktop
+              ? DesktopPlayerBar(
+                  player: widget.player,
+                  library: widget.library,
+                  onOpenFullPlayer: () => openFullPlayer(
+                    context: context,
+                    player: widget.player,
+                    library: widget.library,
+                  ),
+                )
+              : SafeArea(
+                  top: false,
+                  child: MiniPlayer(
+                    player: widget.player,
+                    onTap: () => openFullPlayer(
+                      context: context,
+                      player: widget.player,
+                      library: widget.library,
+                    ),
+                  ),
+                ),
           body: SafeArea(
-            child: ListView(
-              physics: const BouncingScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-              children: [
+            child: ResponsiveCenter(
+              maxWidth: DesktopLayout.contentMaxWidth,
+              child: ListView(
+                physics: const BouncingScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(
+                  isDesktop ? 32 : 16,
+                  isDesktop ? 18 : 12,
+                  isDesktop ? 32 : 16,
+                  28,
+                ),
+                children: [
+                // Floating circular top actions
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     _CircleIconBtn(
                       icon: Icons.chevron_left_rounded,
                       onTap: () => Navigator.pop(context),
                     ),
+                    const Spacer(),
+                    _CircleIconBtn(
+                      icon: Icons.search_rounded,
+                      active: _showSearch,
+                      onTap: () {
+                        setState(() {
+                          _showSearch = !_showSearch;
+                          if (!_showSearch) _searchCtrl.clear();
+                        });
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                    _CircleIconBtn(
+                      icon: Icons.filter_alt_outlined,
+                      active: _sortMode != _TrackSortMode.defaultOrder,
+                      onTap: _openSortSheet,
+                    ),
+                    const SizedBox(width: 8),
                     _CircleIconBtn(
                       icon: Icons.more_vert_rounded,
                       onTap: () => _openPlaylistSheet(
                         context,
                         title,
-                        tracks,
+                        rawTracks,
                         currentPlaylist,
                       ),
                     ),
                   ],
                 ),
+                if (_showSearch) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: AkoryyColors.surface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AkoryyColors.border),
+                    ),
+                    child: TextField(
+                      controller: _searchCtrl,
+                      autofocus: true,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        hintText: S.t('Найти трек в плейлисте...', 'Find a track in playlist...'),
+                        hintStyle: TextStyle(
+                          color: AkoryyColors.textSecondary,
+                          fontSize: 14,
+                        ),
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          color: AkoryyColors.textSecondary,
+                        ),
+                        border: InputBorder.none,
+                        contentPadding: EdgeInsets.symmetric(vertical: 12),
+                      ),
+                    ),
+                  ),
+                ],
+                if (isDesktop) ...[
+                  const SizedBox(height: 20),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Container(
+                        width: 184,
+                        height: 184,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              AkoryyColors.accent.withValues(alpha: 0.34),
+                              AkoryyColors.surface,
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(color: AkoryyColors.border),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x55000000),
+                              blurRadius: 28,
+                              offset: Offset(0, 12),
+                            ),
+                          ],
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: rawTracks.isNotEmpty &&
+                                rawTracks.first.artworkUrl != null &&
+                                rawTracks.first.artworkUrl!.isNotEmpty
+                            ? Image.network(
+                                rawTracks.first.artworkUrl!,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, _, _) => Center(
+                                  child: Icon(
+                                    isLikedPlaylist
+                                        ? Icons.favorite_rounded
+                                        : Icons.queue_music_rounded,
+                                    size: 64,
+                                    color: AkoryyColors.textPrimary,
+                                  ),
+                                ),
+                              )
+                            : Center(
+                                child: Icon(
+                                  widget.isOfflineView
+                                      ? Icons.download_rounded
+                                      : widget.isRecentView
+                                          ? Icons.history_rounded
+                                          : isLikedPlaylist
+                                              ? Icons.favorite_rounded
+                                              : Icons.queue_music_rounded,
+                                  size: 64,
+                                  color: AkoryyColors.textPrimary,
+                                ),
+                              ),
+                      ),
+                      const SizedBox(width: 28),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              isLikedPlaylist
+                                  ? S.t('КОЛЛЕКЦИЯ', 'COLLECTION')
+                                  : S.t('ПЛЕЙЛИСТ', 'PLAYLIST'),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.2,
+                                color: AkoryyColors.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              title,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 42,
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: -1.0,
+                                height: 1.08,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '${rawTracks.length} ${S.t('треков', 'tracks')}',
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: AkoryyColors.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            Row(
+                              children: [
+                                SizedBox(
+                                  height: 46,
+                                  child: FilledButton.icon(
+                                    style: FilledButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 26),
+                                    ),
+                                    onPressed: tracks.isEmpty
+                                        ? null
+                                        : () => widget.player.playTrack(
+                                              tracks.first,
+                                              fromList: tracks,
+                                              contextTitle: title,
+                                              isLikedContext: isLikedPlaylist,
+                                            ),
+                                    icon: const Icon(Icons.play_arrow_rounded,
+                                        size: 22),
+                                    label: Text(S.t('Слушать', 'Play')),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                _CircleIconBtn(
+                                  size: 46,
+                                  icon: Icons.shuffle_rounded,
+                                  active: widget.player.isShuffle,
+                                  onTap: () {
+                                    widget.player.toggleShuffle();
+                                    if (tracks.isNotEmpty &&
+                                        widget.player.currentTrack == null) {
+                                      widget.player.playTrack(
+                                        tracks.first,
+                                        fromList: tracks,
+                                        contextTitle: title,
+                                        isLikedContext: isLikedPlaylist,
+                                      );
+                                    }
+                                  },
+                                ),
+                                if (!widget.isOfflineView) ...[
+                                  const SizedBox(width: 10),
+                                  _buildDownloadAllButton(
+                                    context,
+                                    tracks,
+                                    currentPlaylist?.id ??
+                                        (widget.isRecentView
+                                            ? 'recent'
+                                            : 'playlist'),
+                                    height: 46,
+                                  ),
+                                ],
+                              ],
+                            ),
+                            if (!widget.isOfflineView)
+                              _buildBatchProgressBanner(
+                                currentPlaylist?.id ??
+                                    (widget.isRecentView
+                                        ? 'recent'
+                                        : 'playlist'),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 24),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    child: Row(
+                      children: [
+                        Text(
+                          S.t('НАЗВАНИЕ', 'TITLE'),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.8,
+                            color: AkoryyColors.textSecondary,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          S.t('ВРЕМЯ', 'TIME'),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.8,
+                            color: AkoryyColors.textSecondary,
+                          ),
+                        ),
+                        const SizedBox(width: 44),
+                      ],
+                    ),
+                  ),
+                  Divider(color: AkoryyColors.border, height: 1),
+                ] else ...[
                 const SizedBox(height: 22),
                 Center(
                   child: Container(
-                    width: 88,
-                    height: 88,
+                    width: 96,
+                    height: 96,
                     decoration: BoxDecoration(
                       color: AkoryyColors.surface,
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(24),
                       border: Border.all(color: AkoryyColors.border),
                     ),
                     child: Icon(
-                      isOfflineView
+                      widget.isOfflineView
                           ? Icons.download_rounded
-                          : isRecentView
+                          : widget.isRecentView
                               ? Icons.history_rounded
                               : isLikedPlaylist
                                   ? Icons.favorite_rounded
                                   : Icons.queue_music_rounded,
-                      size: 38,
+                      size: 42,
                       color: AkoryyColors.textPrimary,
                     ),
                   ),
@@ -288,9 +927,9 @@ class PlaylistDetailScreen extends StatelessWidget {
                   child: Text(
                     title,
                     style: const TextStyle(
-                      fontSize: 28,
+                      fontSize: 30,
                       fontWeight: FontWeight.w900,
-                      letterSpacing: -0.6,
+                      letterSpacing: -0.7,
                     ),
                   ),
                 ),
@@ -298,8 +937,8 @@ class PlaylistDetailScreen extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: Text(
-                    '${tracks.length} треков',
-                    style: const TextStyle(
+                    '${rawTracks.length} ${S.t('треков', 'tracks')}',
+                    style: TextStyle(
                       fontSize: 13,
                       color: AkoryyColors.textSecondary,
                       fontWeight: FontWeight.w600,
@@ -311,56 +950,65 @@ class PlaylistDetailScreen extends StatelessWidget {
                   children: [
                     Expanded(
                       child: SizedBox(
-                        height: 48,
+                        height: 50,
                         child: FilledButton.icon(
                           onPressed: tracks.isEmpty
                               ? null
-                              : () => player.playTrack(
+                              : () => widget.player.playTrack(
                                     tracks.first,
                                     fromList: tracks,
+                                    contextTitle: title,
+                                    isLikedContext: isLikedPlaylist,
                                   ),
                           icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                          label: const Text('Слушать'),
+                          label: Text(S.t('Слушать', 'Play')),
                         ),
                       ),
                     ),
                     const SizedBox(width: 10),
                     _CircleIconBtn(
-                      size: 48,
+                      size: 50,
                       icon: Icons.shuffle_rounded,
-                      active: player.isShuffle,
+                      active: widget.player.isShuffle,
                       onTap: () {
-                        player.toggleShuffle();
-                        if (tracks.isNotEmpty && player.currentTrack == null) {
-                          player.playTrack(tracks.first, fromList: tracks);
+                        widget.player.toggleShuffle();
+                        if (tracks.isNotEmpty &&
+                            widget.player.currentTrack == null) {
+                          widget.player.playTrack(
+                            tracks.first,
+                            fromList: tracks,
+                            contextTitle: title,
+                            isLikedContext: isLikedPlaylist,
+                          );
                         }
                       },
                     ),
-                    if (currentPlaylist != null && !currentPlaylist.isSystem) ...[
-                      const SizedBox(width: 10),
-                      _CircleIconBtn(
-                        size: 48,
-                        icon: Icons.edit_outlined,
-                        onTap: () => _promptRename(context, currentPlaylist),
-                      ),
-                    ],
                   ],
                 ),
-                const SizedBox(height: 20),
+                if (!widget.isOfflineView && tracks.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  _buildDownloadAllButton(
+                    context,
+                    tracks,
+                    currentPlaylist?.id ??
+                        (widget.isRecentView ? 'recent' : 'playlist'),
+                    height: 44,
+                    expand: true,
+                  ),
+                  _buildBatchProgressBanner(
+                    currentPlaylist?.id ??
+                        (widget.isRecentView ? 'recent' : 'playlist'),
+                  ),
+                ],
+                ],
+                const SizedBox(height: 18),
                 if (tracks.isEmpty)
                   Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
+                    padding: EdgeInsets.symmetric(vertical: 48),
                     child: Center(
                       child: Text(
-                        isOfflineView
-                            ? 'Нет скачанных треков'
-                            : isRecentView
-                                ? 'История прослушиваний пуста'
-                                : isLikedPlaylist
-                                    ? 'Лайкай треки, и они появятся здесь'
-                                    : 'Плейлист пока пуст',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
+                        S.t('Здесь пока нет треков', 'No tracks here yet'),
+                        style: TextStyle(
                           color: AkoryyColors.textSecondary,
                           fontSize: 14,
                         ),
@@ -369,22 +1017,30 @@ class PlaylistDetailScreen extends StatelessWidget {
                   )
                 else
                   ...tracks.map((track) {
-                    final isCurrent = player.currentTrack?.id == track.id;
+                    final isCurrent = widget.player.currentTrack?.id == track.id;
                     return TrackTile(
                       track: track,
                       isCurrent: isCurrent,
-                      isPlaying: isCurrent && player.isPlaying,
-                      onTap: () => player.playTrack(track, fromList: tracks),
-                      onLikeTap: () => library.toggleLike(track),
+                      isPlaying: isCurrent && widget.player.isPlaying,
+                      onTap: () => widget.player.playTrack(
+                        track,
+                        fromList: tracks,
+                        contextTitle: title,
+                        isLikedContext: isLikedPlaylist,
+                      ),
+                      onLikeTap: () => widget.library.toggleLike(track),
+                      onAddToQueue: () => widget.player.addToQueue(track),
                       onMoreTap: () => showTrackOptionsSheet(
                         context: context,
                         track: track,
-                        library: library,
-                        player: player,
+                        library: widget.library,
+                        player: widget.player,
+                        currentPlaylistId: currentPlaylist?.id,
                       ),
                     );
                   }),
               ],
+              ),
             ),
           ),
         );
@@ -402,21 +1058,24 @@ class _CircleIconBtn extends StatelessWidget {
   const _CircleIconBtn({
     required this.icon,
     required this.onTap,
-    this.size = 42,
+    this.size = 40,
     this.active = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return InkWell(
       onTap: onTap,
+      borderRadius: BorderRadius.circular(size / 2),
       child: Container(
         width: size,
         height: size,
         decoration: BoxDecoration(
-          color: active ? AkoryyColors.accent : AkoryyColors.elevated,
+          color: active ? AkoryyColors.accent : AkoryyColors.surface,
           shape: BoxShape.circle,
-          border: Border.all(color: AkoryyColors.border),
+          border: Border.all(
+            color: active ? AkoryyColors.accent : AkoryyColors.border,
+          ),
         ),
         child: Icon(
           icon,
@@ -431,14 +1090,14 @@ class _CircleIconBtn extends StatelessWidget {
 class _SheetRow extends StatelessWidget {
   final IconData icon;
   final String label;
-  final VoidCallback onTap;
   final Color? color;
+  final VoidCallback onTap;
 
   const _SheetRow({
     required this.icon,
     required this.label,
-    required this.onTap,
     this.color,
+    required this.onTap,
   });
 
   @override
@@ -458,12 +1117,14 @@ class _SheetRow extends StatelessWidget {
           children: [
             Icon(icon, size: 20, color: c),
             const SizedBox(width: 14),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: c,
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: c,
+                ),
               ),
             ),
           ],

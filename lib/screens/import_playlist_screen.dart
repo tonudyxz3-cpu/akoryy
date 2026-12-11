@@ -1,19 +1,76 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../models/track.dart';
+import '../services/auth_service.dart';
 import '../services/library_service.dart';
+import '../services/locale_service.dart';
 import '../services/music_service.dart';
+import '../services/permissions.dart';
 import '../theme/akoryy_theme.dart';
 
 enum _ImportStep { choose, byLink, byText }
 
+enum _ImportPlatform {
+  yandex(
+    shortLabel: 'Яндекс',
+    hint: 'https://music.yandex.ru/.../playlists/...',
+    badgeColor: Color(0xFFFFCC00),
+    icon: Icons.music_note_rounded,
+  ),
+  youtubeMusic(
+    shortLabel: 'YT Music',
+    hint: 'https://music.youtube.com/playlist?list=...',
+    badgeColor: Color(0xFFFF4E45),
+    icon: Icons.play_circle_filled_rounded,
+  ),
+  spotify(
+    shortLabel: 'Spotify',
+    hint: 'https://open.spotify.com/playlist/...',
+    badgeColor: Color(0xFF1DB954),
+    icon: Icons.album_rounded,
+  ),
+  deezer(
+    shortLabel: 'Deezer',
+    hint: 'https://www.deezer.com/playlist/...',
+    badgeColor: Color(0xFFA238FF),
+    icon: Icons.equalizer_rounded,
+  ),
+  vkMusic(
+    shortLabel: 'VK',
+    hint: 'https://vk.com/music/playlist/...',
+    badgeColor: Color(0xFF0077FF),
+    icon: Icons.audiotrack_rounded,
+  ),
+  soundcloud(
+    shortLabel: 'SoundCloud',
+    hint: 'https://soundcloud.com/.../sets/...',
+    badgeColor: Color(0xFFFF6B2B),
+    icon: Icons.cloud_rounded,
+  );
+
+  final String shortLabel;
+  final String hint;
+  final Color badgeColor;
+  final IconData icon;
+
+  const _ImportPlatform({
+    required this.shortLabel,
+    required this.hint,
+    required this.badgeColor,
+    required this.icon,
+  });
+}
+
 class ImportPlaylistScreen extends StatefulWidget {
   final AkoryyMusicService musicService;
   final LibraryService library;
+  final AuthService? auth;
 
   const ImportPlaylistScreen({
     super.key,
     required this.musicService,
     required this.library,
+    this.auth,
   });
 
   @override
@@ -27,17 +84,38 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _listCtrl = TextEditingController();
 
-  bool _preferSoundCloud = true;
-  int _selectedLinkSource = 0; // 0: SoundCloud, 1: YT Music, 2: Яндекс, 3: Spotify
+  _ImportPlatform _selectedLinkSource = _ImportPlatform.soundcloud;
+  MusicSource _selectedTextSource = MusicSource.soundcloud;
   bool _isLoading = false;
   String _statusText = '';
 
-  String get _linkHint => switch (_selectedLinkSource) {
-        0 => 'https://soundcloud.com/.../sets/...',
-        1 => 'https://youtube.com/playlist?list=...',
-        2 => 'https://music.yandex.ru/.../playlists/...',
-        _ => 'https://open.spotify.com/playlist/...',
-      };
+  String get _linkHint => _selectedLinkSource.hint;
+
+  _ImportPlatform? _detectSourceFromUrl(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('soundcloud.com')) return _ImportPlatform.soundcloud;
+    if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
+      return _ImportPlatform.youtubeMusic;
+    }
+    if (lower.contains('music.yandex') ||
+        lower.contains('yandex.ru/music') ||
+        lower.contains('ya.cc') ||
+        lower.contains('clck.ru')) {
+      return _ImportPlatform.yandex;
+    }
+    if (lower.contains('spotify.com')) return _ImportPlatform.spotify;
+    if (lower.contains('deezer.com') ||
+        lower.contains('deezer.page.link') ||
+        lower.contains('dzr.page.link')) {
+      return _ImportPlatform.deezer;
+    }
+    if (lower.contains('vk.com/music') ||
+        lower.contains('vk.com/audio') ||
+        lower.contains('vk.ru/music')) {
+      return _ImportPlatform.vkMusic;
+    }
+    return null;
+  }
 
   @override
   void dispose() {
@@ -53,7 +131,7 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
 
     setState(() {
       _isLoading = true;
-      _statusText = 'Загрузка плейлиста...';
+      _statusText = S.t('Загрузка плейлиста...', 'Loading playlist...');
     });
 
     try {
@@ -66,70 +144,126 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
         if (!mounted) return;
         Navigator.pop(context);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Импортировано ${jsonPl.tracks.length} треков')),
+          SnackBar(
+            content: Text(S.t('Импортировано ${jsonPl.tracks.length} треков',
+                'Imported ${jsonPl.tracks.length} tracks')),
+          ),
         );
         return;
       }
 
-      List<dynamic> imported = [];
+      List<TrackItem> imported = [];
       String? detectedTitle;
+      String? errorMessage;
 
-      if (raw.contains('soundcloud.com')) {
-        final res = await widget.musicService.importSoundCloudPlaylist(raw);
-        imported = res.tracks;
-        detectedTitle = res.title;
-      } else if (raw.contains('youtube.com') || raw.contains('youtu.be')) {
-        imported = await widget.musicService.importYouTubePlaylist(raw);
-      } else if (raw.contains('music.yandex')) {
-        final res = await widget.musicService.importYandexMusicPlaylist(
-          raw,
-          preferSoundCloud: _preferSoundCloud,
-          onProgress: (done, total) {
-            if (mounted) {
-              setState(() => _statusText = 'Яндекс Музыка: $done / $total');
-            }
-          },
-        );
-        imported = res.tracks;
-        detectedTitle = res.title;
-      } else if (raw.contains('spotify.com')) {
-        final res = await widget.musicService.importSpotifyPlaylist(
-          raw,
-          preferSoundCloud: _preferSoundCloud,
-          onProgress: (done, total) {
-            if (mounted) {
-              setState(() => _statusText = 'Spotify: $done / $total');
-            }
-          },
-        );
-        imported = res.tracks;
-        detectedTitle = res.title;
+      final source = _detectSourceFromUrl(raw) ?? _selectedLinkSource;
+      if (source != _selectedLinkSource) {
+        setState(() => _selectedLinkSource = source);
+      }
+
+      switch (source) {
+        case _ImportPlatform.soundcloud:
+          final res = await widget.musicService.importSoundCloudPlaylist(raw);
+          imported = res.tracks;
+          detectedTitle = res.title;
+          errorMessage = res.error;
+        case _ImportPlatform.youtubeMusic:
+          imported = await widget.musicService.importYouTubePlaylist(raw);
+        case _ImportPlatform.yandex:
+          final res = await widget.musicService.importYandexMusicPlaylist(
+            raw,
+            preferSoundCloud: true,
+            onProgress: (done, total) {
+              if (mounted) {
+                setState(() => _statusText =
+                    '${S.t('Яндекс Музыка', 'Yandex Music')}: $done / $total');
+              }
+            },
+          );
+          imported = res.tracks;
+          detectedTitle = res.title;
+          errorMessage = res.error;
+        case _ImportPlatform.spotify:
+          final res = await widget.musicService.importSpotifyPlaylist(
+            raw,
+            preferSoundCloud: true,
+            onProgress: (done, total) {
+              if (mounted) {
+                setState(() => _statusText = 'Spotify: $done / $total');
+              }
+            },
+          );
+          imported = res.tracks;
+          detectedTitle = res.title;
+          errorMessage = res.error;
+        case _ImportPlatform.deezer:
+          final res = await widget.musicService.importDeezerPlaylist(
+            raw,
+            onProgress: (done, total) {
+              if (mounted) {
+                setState(() => _statusText = 'Deezer: $done / $total');
+              }
+            },
+          );
+          imported = res.tracks;
+          detectedTitle = res.title;
+          errorMessage = res.error;
+        case _ImportPlatform.vkMusic:
+          final res = await widget.musicService.importVkMusicPlaylist(
+            raw,
+            onProgress: (done, total) {
+              if (mounted) {
+                setState(() => _statusText = 'VK Музыка: $done / $total');
+              }
+            },
+          );
+          imported = res.tracks;
+          detectedTitle = res.title;
+          errorMessage = res.error;
       }
 
       if (!mounted) return;
       if (imported.isEmpty) {
         setState(() {
           _isLoading = false;
-          _statusText = 'Не удалось загрузить треки по этой ссылке';
+          _statusText = errorMessage ??
+              S.t('Не удалось загрузить треки по этой ссылке',
+                  'Could not load tracks from this link');
         });
         return;
       }
 
+      final batchLimit = importBatchLimitFor(widget.auth?.profile);
+      final wasTrimmed = batchLimit != null && imported.length > batchLimit;
+      final finalTracks =
+          wasTrimmed ? imported.take(batchLimit).toList() : imported;
+
       await widget.library.importPlaylist(
-        name: detectedTitle ?? 'Импортированный плейлист',
-        tracks: imported.cast(),
+        name: detectedTitle ??
+            S.t('Импортированный плейлист', 'Imported playlist'),
+        tracks: finalTracks,
       );
 
       if (!mounted) return;
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Импортировано ${imported.length} треков')),
+        SnackBar(
+          content: Text(
+            wasTrimmed
+                ? S.t(
+                    'Импортировано ${finalTracks.length} треков (лимит Listener: $batchLimit, Vibe снимает лимит)',
+                    'Imported ${finalTracks.length} tracks (Listener limit: $batchLimit, upgrade to Vibe for unlimited)',
+                  )
+                : S.t('Импортировано ${finalTracks.length} треков',
+                    'Imported ${finalTracks.length} tracks'),
+          ),
+        ),
       );
     } catch (_) {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _statusText = 'Ошибка загрузки';
+          _statusText = S.t('Ошибка загрузки', 'Loading error');
         });
       }
     }
@@ -141,17 +275,28 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
 
     setState(() {
       _isLoading = true;
-      _statusText = 'Поиск треков...';
+      _statusText = S.t('Поиск треков...', 'Searching tracks...');
     });
 
     try {
-      final lines = raw.split('\n');
+      final batchLimit = importBatchLimitFor(widget.auth?.profile);
+      var lines = raw
+          .split('\n')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      final wasTrimmed = batchLimit != null && lines.length > batchLimit;
+      if (wasTrimmed) {
+        lines = lines.take(batchLimit).toList();
+      }
+
       final imported = await widget.musicService.importFromTextLines(
         lines,
-        preferSoundCloud: _preferSoundCloud,
+        preferredSource: _selectedTextSource,
         onProgress: (done, total) {
           if (mounted) {
-            setState(() => _statusText = 'Поиск треков: $done / $total');
+            setState(() => _statusText =
+                '${_selectedTextSource.shortLabel}: $done / $total');
           }
         },
       );
@@ -160,27 +305,37 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
       if (imported.isEmpty) {
         setState(() {
           _isLoading = false;
-          _statusText = 'Треки не найдены';
+          _statusText = S.t('Треки не найдены', 'No tracks found');
         });
         return;
       }
 
       final name = _nameCtrl.text.trim().isNotEmpty
           ? _nameCtrl.text.trim()
-          : 'Мой плейлист';
+          : S.t('Мой плейлист', 'My playlist');
 
       await widget.library.importPlaylist(name: name, tracks: imported);
 
       if (!mounted) return;
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Импортировано ${imported.length} треков')),
+        SnackBar(
+          content: Text(
+            wasTrimmed
+                ? S.t(
+                    'Импортировано ${imported.length} треков (лимит Listener: $batchLimit)',
+                    'Imported ${imported.length} tracks (Listener limit: $batchLimit)',
+                  )
+                : S.t('Импортировано ${imported.length} треков',
+                    'Imported ${imported.length} tracks'),
+          ),
+        ),
       );
     } catch (_) {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _statusText = 'Ошибка импорта';
+          _statusText = S.t('Ошибка импорта', 'Import error');
         });
       }
     }
@@ -201,7 +356,7 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AkoryyColors.bg,
+      backgroundColor: AkoryyColors.scaffoldBg,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -210,7 +365,8 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
               padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  minHeight: (constraints.maxHeight - 38).clamp(0.0, double.infinity),
+                  minHeight:
+                      (constraints.maxHeight - 38).clamp(0.0, double.infinity),
                 ),
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 220),
@@ -237,44 +393,72 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
     return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        const Column(
+        Column(
           children: [
             Text(
-              'Импорт',
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+              S.t('Импорт', 'Import'),
+              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
             ),
-            SizedBox(height: 6),
+            const SizedBox(height: 6),
             Text(
-              'Выберите способ импорта',
+              S.t('Поддерживается импорт со всех 6 площадок',
+                  'Supports importing from all 6 platforms'),
               style: TextStyle(fontSize: 14, color: AkoryyColors.textSecondary),
             ),
           ],
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 24),
-          child: Icon(
-            Icons.swap_horiz_rounded,
-            size: 84,
-            color: AkoryyColors.border,
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 20),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: _ImportPlatform.values.map((src) {
+              return Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                decoration: BoxDecoration(
+                  color: AkoryyColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AkoryyColors.border),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(src.icon, size: 15, color: src.badgeColor),
+                    const SizedBox(width: 6),
+                    Text(
+                      src.shortLabel,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
           ),
         ),
         Column(
           children: [
             _ImportModeCard(
               icon: Icons.link_rounded,
-              title: 'Импорт плейлиста',
-              subtitle: 'Вставьте ссылку на плейлист',
+              title: S.t('Импорт плейлиста', 'Import playlist'),
+              subtitle: S.t('Вставьте ссылку с любой из 6 площадок',
+                  'Paste a playlist link from any of the 6 platforms'),
               onTap: () => setState(() => _step = _ImportStep.byLink),
             ),
             const SizedBox(height: 10),
             _ImportModeCard(
               icon: Icons.format_list_bulleted_rounded,
-              title: 'Импорт списка',
-              subtitle: 'Вставьте список треков в виде текста',
+              title: S.t('Импорт списка', 'Import list'),
+              subtitle: S.t('Вставьте список треков и выберите площадку поиска',
+                  'Paste a track list and choose target platform'),
               onTap: () => setState(() => _step = _ImportStep.byText),
             ),
             const SizedBox(height: 14),
-            _SecondaryPillButton(label: 'Назад', onTap: _goBack),
+            _SecondaryPillButton(label: S.t('Назад', 'Back'), onTap: _goBack),
           ],
         ),
       ],
@@ -285,26 +469,26 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
     return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        const Column(
+        Column(
           children: [
             Text(
-              'Импорт плейлиста',
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+              S.t('Импорт плейлиста', 'Import playlist'),
+              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
             ),
-            SizedBox(height: 6),
+            const SizedBox(height: 6),
             Text(
-              'SoundCloud • YouTube • Яндекс Музыка • Spotify',
+              'Яндекс • YT Music • Spotify • Deezer • VK • SoundCloud',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: AkoryyColors.textSecondary),
+              style: TextStyle(fontSize: 12.5, color: AkoryyColors.textSecondary),
             ),
           ],
         ),
-        const Padding(
-          padding: EdgeInsets.symmetric(vertical: 20),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
           child: Icon(
-            Icons.playlist_play_rounded,
-            size: 88,
-            color: AkoryyColors.border,
+            _selectedLinkSource.icon,
+            size: 72,
+            color: _selectedLinkSource.badgeColor.withValues(alpha: 0.85),
           ),
         ),
         Column(
@@ -312,6 +496,7 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
             if (_statusText.isNotEmpty) ...[
               Text(
                 _statusText,
+                textAlign: TextAlign.center,
                 style:
                     const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
               ),
@@ -325,15 +510,21 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
               ),
               child: TextField(
                 controller: _linkCtrl,
+                onChanged: (val) {
+                  final detected = _detectSourceFromUrl(val);
+                  if (detected != null && detected != _selectedLinkSource) {
+                    setState(() => _selectedLinkSource = detected);
+                  }
+                },
                 decoration: InputDecoration(
                   hintText: _linkHint,
-                  hintStyle: const TextStyle(color: AkoryyColors.textSecondary),
-                  prefixIcon: const Icon(
+                  hintStyle: TextStyle(color: AkoryyColors.textSecondary),
+                  prefixIcon: Icon(
                     Icons.link_rounded,
                     color: AkoryyColors.textSecondary,
                   ),
                   suffixIcon: IconButton(
-                    icon: const Icon(
+                    icon: Icon(
                       Icons.content_paste_rounded,
                       size: 18,
                       color: AkoryyColors.textSecondary,
@@ -342,6 +533,10 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
                       final clip = await Clipboard.getData('text/plain');
                       if (clip?.text != null) {
                         _linkCtrl.text = clip!.text!;
+                        final detected = _detectSourceFromUrl(clip.text!);
+                        if (detected != null) {
+                          setState(() => _selectedLinkSource = detected);
+                        }
                       }
                     },
                   ),
@@ -350,70 +545,19 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: AkoryyColors.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AkoryyColors.border),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _SourceToggle(
-                      label: 'SoundCloud',
-                      selected: _selectedLinkSource == 0,
-                      onTap: () => setState(() {
-                        _selectedLinkSource = 0;
-                        _preferSoundCloud = true;
-                      }),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: _SourceToggle(
-                      label: 'YT Music',
-                      selected: _selectedLinkSource == 1,
-                      onTap: () => setState(() {
-                        _selectedLinkSource = 1;
-                        _preferSoundCloud = false;
-                      }),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: _SourceToggle(
-                      label: 'Яндекс',
-                      selected: _selectedLinkSource == 2,
-                      onTap: () => setState(() {
-                        _selectedLinkSource = 2;
-                        _preferSoundCloud = true;
-                      }),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: _SourceToggle(
-                      label: 'Spotify',
-                      selected: _selectedLinkSource == 3,
-                      onTap: () => setState(() {
-                        _selectedLinkSource = 3;
-                        _preferSoundCloud = true;
-                      }),
-                    ),
-                  ),
-                ],
-              ),
-            ),
             const SizedBox(height: 12),
+            _ImportPlatformPickerGrid(
+              selected: _selectedLinkSource,
+              onSelected: (src) => setState(() => _selectedLinkSource = src),
+            ),
+            const SizedBox(height: 14),
             _PrimaryPillButton(
-              label: 'Загрузить',
+              label: S.t('Загрузить', 'Load'),
               isLoading: _isLoading,
               onTap: _importByLink,
             ),
             const SizedBox(height: 10),
-            _SecondaryPillButton(label: 'Назад', onTap: _goBack),
+            _SecondaryPillButton(label: S.t('Назад', 'Back'), onTap: _goBack),
           ],
         ),
       ],
@@ -424,36 +568,22 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
     return Column(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        const Column(
+        Column(
           children: [
             Text(
-              'Импорт списка',
-              style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
+              S.t('Импорт списка', 'Import list'),
+              style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
             ),
-            SizedBox(height: 6),
+            const SizedBox(height: 6),
             Text(
-              'Вставьте список треков в виде текста',
-              style: TextStyle(fontSize: 14, color: AkoryyColors.textSecondary),
+              S.t('Вставьте список треков и выберите площадку поиска',
+                  'Paste a track list and choose preferred platform'),
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13.5, color: AkoryyColors.textSecondary),
             ),
           ],
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: Container(
-            width: 76,
-            height: 76,
-            decoration: BoxDecoration(
-              color: AkoryyColors.surface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AkoryyColors.border),
-            ),
-            child: const Icon(
-              Icons.queue_music_rounded,
-              size: 38,
-              color: AkoryyColors.textPrimary,
-            ),
-          ),
-        ),
+        const SizedBox(height: 14),
         Column(
           children: [
             Container(
@@ -464,15 +594,15 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
               ),
               child: TextField(
                 controller: _nameCtrl,
-                decoration: const InputDecoration(
-                  hintText: 'Мой плейлист',
+                decoration: InputDecoration(
+                  hintText: S.t('Мой плейлист', 'My playlist'),
                   hintStyle: TextStyle(color: AkoryyColors.textSecondary),
                   prefixIcon: Icon(
                     Icons.title_rounded,
                     color: AkoryyColors.textSecondary,
                   ),
                   border: InputBorder.none,
-                  contentPadding: EdgeInsets.symmetric(vertical: 14),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 14),
                 ),
               ),
             ),
@@ -485,16 +615,17 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
               ),
               child: TextField(
                 controller: _listCtrl,
-                maxLines: 4,
-                decoration: const InputDecoration(
-                  hintText:
+                maxLines: 5,
+                decoration: InputDecoration(
+                  hintText: S.t(
                       'Вставьте список треков (каждый с новой строки)\nФормат: Исполнитель - Название',
+                      'Paste track list (one per line)\nFormat: Artist - Title'),
                   hintStyle: TextStyle(
                     color: AkoryyColors.textSecondary,
                     fontSize: 13,
                   ),
                   prefixIcon: Padding(
-                    padding: EdgeInsets.only(bottom: 48),
+                    padding: const EdgeInsets.only(bottom: 64),
                     child: Icon(
                       Icons.format_list_bulleted_rounded,
                       color: AkoryyColors.textSecondary,
@@ -502,37 +633,28 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
                   ),
                   border: InputBorder.none,
                   contentPadding:
-                      EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+                      const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
                 ),
               ),
             ),
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: AkoryyColors.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AkoryyColors.border),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _SourceToggle(
-                      label: 'SoundCloud',
-                      selected: _preferSoundCloud,
-                      onTap: () => setState(() => _preferSoundCloud = true),
-                    ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4, bottom: 8),
+                child: Text(
+                  S.t('Приоритетная площадка поиска', 'Preferred search source'),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AkoryyColors.textSecondary,
                   ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: _SourceToggle(
-                      label: 'YT Music',
-                      selected: !_preferSoundCloud,
-                      onTap: () => setState(() => _preferSoundCloud = false),
-                    ),
-                  ),
-                ],
+                ),
               ),
+            ),
+            _PlatformPickerGrid(
+              selected: _selectedTextSource,
+              onSelected: (src) => setState(() => _selectedTextSource = src),
             ),
             if (_statusText.isNotEmpty) ...[
               const SizedBox(height: 10),
@@ -542,17 +664,149 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
                     const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
               ),
             ],
-            const SizedBox(height: 12),
+            const SizedBox(height: 14),
             _PrimaryPillButton(
-              label: 'Подтвердить',
+              label: S.t('Подтвердить', 'Confirm'),
               isLoading: _isLoading,
               onTap: _importByText,
             ),
             const SizedBox(height: 10),
-            _SecondaryPillButton(label: 'Назад', onTap: _goBack),
+            _SecondaryPillButton(label: S.t('Назад', 'Back'), onTap: _goBack),
           ],
         ),
       ],
+    );
+  }
+}
+
+class _ImportPlatformPickerGrid extends StatelessWidget {
+  final _ImportPlatform selected;
+  final ValueChanged<_ImportPlatform> onSelected;
+
+  const _ImportPlatformPickerGrid({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = AkoryyColors.accent;
+    final onAccent =
+        accent.computeLuminance() > 0.45 ? const Color(0xFF09090B) : Colors.white;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: AkoryyColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AkoryyColors.border),
+      ),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: _ImportPlatform.values.map((src) {
+          final isSel = src == selected;
+          return GestureDetector(
+            onTap: () => onSelected(src),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              decoration: BoxDecoration(
+                color: isSel ? accent : AkoryyColors.elevated,
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(
+                  color: isSel ? accent : AkoryyColors.border,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    src.icon,
+                    size: 14,
+                    color: isSel ? onAccent : src.badgeColor,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    src.shortLabel,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: isSel ? onAccent : AkoryyColors.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+}
+
+class _PlatformPickerGrid extends StatelessWidget {
+  final MusicSource selected;
+  final ValueChanged<MusicSource> onSelected;
+
+  const _PlatformPickerGrid({
+    required this.selected,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = AkoryyColors.accent;
+    final onAccent =
+        accent.computeLuminance() > 0.45 ? const Color(0xFF09090B) : Colors.white;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: AkoryyColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AkoryyColors.border),
+      ),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 6,
+        children: MusicSource.values.map((src) {
+          final isSel = src == selected;
+          return GestureDetector(
+            onTap: () => onSelected(src),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              decoration: BoxDecoration(
+                color: isSel ? accent : AkoryyColors.elevated,
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(
+                  color: isSel ? accent : AkoryyColors.border,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    src.icon,
+                    size: 14,
+                    color: isSel ? onAccent : src.badgeColor,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    src.shortLabel,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: isSel ? onAccent : AkoryyColors.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }).toList(),
+      ),
     );
   }
 }
@@ -602,7 +856,7 @@ class _ImportModeCard extends StatelessWidget {
                     subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       color: AkoryyColors.textSecondary,
                     ),
@@ -611,46 +865,6 @@ class _ImportModeCard extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SourceToggle extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _SourceToggle({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(vertical: 9),
-        decoration: BoxDecoration(
-          color: selected ? AkoryyColors.accent : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: selected ? AkoryyColors.bg : AkoryyColors.textSecondary,
-            ),
-          ),
         ),
       ),
     );
@@ -676,7 +890,7 @@ class _PrimaryPillButton extends StatelessWidget {
       child: FilledButton(
         onPressed: isLoading ? null : onTap,
         child: isLoading
-            ? const SizedBox(
+            ? SizedBox(
                 width: 20,
                 height: 20,
                 child: CircularProgressIndicator(
@@ -707,7 +921,7 @@ class _SecondaryPillButton extends StatelessWidget {
       child: OutlinedButton(
         style: OutlinedButton.styleFrom(
           backgroundColor: AkoryyColors.surface,
-          side: const BorderSide(color: AkoryyColors.border),
+          side: BorderSide(color: AkoryyColors.border),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
           ),

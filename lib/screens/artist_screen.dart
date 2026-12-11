@@ -5,10 +5,13 @@ import '../services/music_service.dart';
 import '../services/player_controller.dart';
 import '../theme/akoryy_theme.dart';
 import '../widgets/full_player_sheet.dart';
+import '../widgets/desktop_player_bar.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/responsive_layout.dart';
 import '../widgets/track_artwork.dart';
 import '../widgets/track_options_sheet.dart';
 import '../widgets/track_tile.dart';
+import '../services/locale_service.dart';
 
 class ArtistScreen extends StatefulWidget {
   final ArtistProfile? initialProfile;
@@ -122,18 +125,29 @@ class _ArtistScreenState extends State<ArtistScreen> {
         final topTracks = _tracks.take(9).toList();
         final pageCount = (topTracks.length / 3).ceil();
 
+        final isDesktop = DesktopLayout.isDesktop(context);
         return Scaffold(
-          bottomNavigationBar: SafeArea(
-            top: false,
-            child: MiniPlayer(
-              player: widget.player,
-              onTap: () => openFullPlayer(
-                context: context,
-                player: widget.player,
-                library: widget.library,
-              ),
-            ),
-          ),
+          bottomNavigationBar: isDesktop
+              ? DesktopPlayerBar(
+                  player: widget.player,
+                  library: widget.library,
+                  onOpenFullPlayer: () => openFullPlayer(
+                    context: context,
+                    player: widget.player,
+                    library: widget.library,
+                  ),
+                )
+              : SafeArea(
+                  top: false,
+                  child: MiniPlayer(
+                    player: widget.player,
+                    onTap: () => openFullPlayer(
+                      context: context,
+                      player: widget.player,
+                      library: widget.library,
+                    ),
+                  ),
+                ),
           appBar: AppBar(
             title: Text(
               profile.name,
@@ -154,13 +168,15 @@ class _ArtistScreenState extends State<ArtistScreen> {
             ],
           ),
           body: _isLoading
-              ? const Center(
+              ? Center(
                   child: CircularProgressIndicator(color: AkoryyColors.accent),
                 )
-              : ListView(
-                  physics: const BouncingScrollPhysics(),
-                  padding: const EdgeInsets.only(bottom: 32),
-                  children: [
+              : ResponsiveCenter(
+                  maxWidth: DesktopLayout.contentMaxWidth,
+                  child: ListView(
+                    physics: const BouncingScrollPhysics(),
+                    padding: const EdgeInsets.only(bottom: 32),
+                    children: [
                     Padding(
                       padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
                       child: Column(
@@ -177,8 +193,8 @@ class _ArtistScreenState extends State<ArtistScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'SoundCloud • ${_formatCount(profile.followersCount)} подписчиков',
-                            style: const TextStyle(
+                            'SoundCloud • ${_formatCount(profile.followersCount)} ${S.t('подписчиков', 'followers')}',
+                            style: TextStyle(
                               fontSize: 13,
                               color: AkoryyColors.textSecondary,
                               fontWeight: FontWeight.w600,
@@ -195,7 +211,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
                                     fromList: _tracks,
                                   ),
                                   icon: const Icon(Icons.play_arrow_rounded),
-                                  label: const Text('Слушать'),
+                                  label: Text(S.t('Слушать', 'Play')),
                                 ),
                               if (_tracks.isNotEmpty) const SizedBox(width: 12),
                               OutlinedButton.icon(
@@ -211,8 +227,53 @@ class _ArtistScreenState extends State<ArtistScreen> {
                                       : AkoryyColors.textPrimary,
                                 ),
                                 label: Text(
-                                  isArtistLiked ? 'Нравится' : 'Лайкнуть',
+                                  isArtistLiked ? S.t('Нравится', 'Liked') : S.t('Лайкнуть', 'Like'),
                                 ),
+                              ),
+                              const SizedBox(width: 8),
+                              Builder(
+                                builder: (context) {
+                                  final isDisliked = widget.library
+                                      .isArtistDisliked(profile.name);
+                                  return IconButton.outlined(
+                                    tooltip: isDisliked
+                                        ? S.t('Вернуть автора', 'Unhide artist')
+                                        : S.t('Скрыть автора', 'Hide artist'),
+                                    onPressed: () async {
+                                      if (isDisliked) {
+                                        await widget.library
+                                            .undislikeArtist(profile.name);
+                                      } else {
+                                        await widget.library
+                                            .dislikeArtist(profile.name);
+                                      }
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              isDisliked
+                                                  ? S.t('Автор снова показан',
+                                                      'Artist unhidden')
+                                                  : S.t(
+                                                      'Автор скрыт на всех площадках',
+                                                      'Artist hidden across all platforms'),
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    icon: Icon(
+                                      isDisliked
+                                          ? Icons.thumb_down_rounded
+                                          : Icons.thumb_down_off_alt_rounded,
+                                      size: 18,
+                                      color: isDisliked
+                                          ? AkoryyColors.danger
+                                          : AkoryyColors.textSecondary,
+                                    ),
+                                  );
+                                },
                               ),
                             ],
                           ),
@@ -220,11 +281,11 @@ class _ArtistScreenState extends State<ArtistScreen> {
                       ),
                     ),
                     if (topTracks.isEmpty)
-                      const Padding(
+                      Padding(
                         padding: EdgeInsets.all(32),
                         child: Center(
                           child: Text(
-                            'У этого исполнителя на SoundCloud нет доступных треков',
+                            S.t('У этого исполнителя на SoundCloud нет доступных треков', 'No available SoundCloud tracks for this artist'),
                             textAlign: TextAlign.center,
                             style: TextStyle(color: AkoryyColors.textSecondary),
                           ),
@@ -236,8 +297,8 @@ class _ArtistScreenState extends State<ArtistScreen> {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
-                              'Популярные треки',
+                            Text(
+                              S.t('Популярные треки', 'Popular tracks'),
                               style: TextStyle(
                                 fontSize: 19,
                                 fontWeight: FontWeight.w800,
@@ -256,7 +317,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
                                   ),
                                 );
                               },
-                              child: const Text('Все треки'),
+                              child: Text(S.t('Все треки', 'All tracks')),
                             ),
                           ],
                         ),
@@ -350,11 +411,12 @@ class _ArtistScreenState extends State<ArtistScreen> {
                               ),
                             );
                           },
-                          child: Text('Смотреть все треки (${_tracks.length})'),
+                          child: Text(S.t('Смотреть все треки (${_tracks.length})', 'View all tracks (${_tracks.length})')),
                         ),
                       ),
                     ],
                   ],
+                  ),
                 ),
         );
       },
@@ -394,7 +456,7 @@ class _ArtistAllTracksScreen extends StatelessWidget {
           ),
           appBar: AppBar(
             title: Text(
-              '$artistName • Все треки',
+              '$artistName • ${S.t('Все треки', 'All tracks')}',
               style: const TextStyle(fontWeight: FontWeight.w800),
             ),
           ),
@@ -498,10 +560,10 @@ class _CompactPopularRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '$playsLabel просл. • ${track.duration}',
+                    '$playsLabel ${S.t('просл.', 'plays')} • ${track.duration}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 12,
                       color: AkoryyColors.textSecondary,
                     ),
@@ -512,7 +574,7 @@ class _CompactPopularRow extends StatelessWidget {
             IconButton(
               onPressed: onMoreTap,
               visualDensity: VisualDensity.compact,
-              icon: const Icon(
+              icon: Icon(
                 Icons.more_vert_rounded,
                 size: 18,
                 color: AkoryyColors.textSecondary,
@@ -536,7 +598,7 @@ class _ArtistAvatar extends StatelessWidget {
     final fallback = Container(
       width: size,
       height: size,
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: AkoryyColors.elevated,
         shape: BoxShape.circle,
       ),

@@ -1,5 +1,55 @@
 import 'package:flutter/material.dart';
 
+/// Supported music catalog sources ordered strictly by catalog priority:
+/// 1. YouTube Music (official releases)
+/// 2. SoundCloud (broadest catalog, lower priority so remixes/reuploads don't drown official tracks)
+enum MusicSource {
+  youtubeMusic(
+    sourceName: 'YT Music',
+    displayName: 'YouTube Music',
+    shortLabel: 'YT Music',
+    priorityRank: 1,
+    priorityWeight: 24.0,
+    badgeColor: Color(0xFFFF4E45),
+    icon: Icons.play_circle_filled_rounded,
+  ),
+  soundcloud(
+    sourceName: 'SoundCloud',
+    displayName: 'SoundCloud',
+    shortLabel: 'SoundCloud',
+    priorityRank: 2,
+    priorityWeight: 0.0,
+    badgeColor: Color(0xFFFF6B2B),
+    icon: Icons.cloud_rounded,
+  );
+
+  final String sourceName;
+  final String displayName;
+  final String shortLabel;
+  final int priorityRank;
+  final double priorityWeight;
+  final Color badgeColor;
+  final IconData icon;
+
+  const MusicSource({
+    required this.sourceName,
+    required this.displayName,
+    required this.shortLabel,
+    required this.priorityRank,
+    required this.priorityWeight,
+    required this.badgeColor,
+    required this.icon,
+  });
+
+  static MusicSource fromSourceName(String raw) {
+    final lower = raw.trim().toLowerCase();
+    if (lower.contains('yt') || lower.contains('youtube')) {
+      return MusicSource.youtubeMusic;
+    }
+    return MusicSource.soundcloud;
+  }
+}
+
 class ResolvedStream {
   final String url;
   final Map<String, String> headers;
@@ -58,6 +108,8 @@ class TrackItem {
   }
 
   bool get isSoundCloud => source == 'SoundCloud';
+
+  MusicSource get musicSource => MusicSource.fromSourceName(source);
 
   Color get accentColor => const Color(0xFFFFFFFF);
 

@@ -36,9 +36,13 @@ dependencies:
   http:
   path_provider:
   just_audio:
+  just_audio_windows:
   youtube_explode_dart:
   audio_service: ^0.18.19
   audio_session: ^0.2.4
+  supabase_flutter: ^2.18.4
+  image_picker: ^1.2.4
+  url_launcher: ^6.3.3
 dev_dependencies:
   flutter_test:
     sdk: flutter

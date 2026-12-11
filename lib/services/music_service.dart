@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:youtube_explode_dart/youtube_explode_dart.dart';
@@ -8,8 +10,25 @@ import '../models/track.dart';
 class ImportedPlaylistData {
   final String? title;
   final List<TrackItem> tracks;
+  final String? error;
 
-  const ImportedPlaylistData({this.title, required this.tracks});
+  const ImportedPlaylistData({
+    this.title,
+    required this.tracks,
+    this.error,
+  });
+}
+
+class MultiSearchResult {
+  final List<TrackItem> tracks;
+  final List<ArtistProfile> artists;
+  final Set<MusicSource> failedSources;
+
+  const MultiSearchResult({
+    required this.tracks,
+    this.artists = const [],
+    this.failedSources = const {},
+  });
 }
 
 class _CachedStreamEntry {
@@ -352,38 +371,44 @@ class AkoryyMusicService {
     }
   }
 
-  /// Fast YouTube search via Innertube API (~400ms), with youtube_explode_dart fallback.
+  /// Fast YouTube Music search via YT Music Innertube API (strictly Songs),
+  /// with filtered youtube_explode_dart fallback.
   Future<List<TrackItem>> searchYouTubeMusic(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return [];
 
-    final innertube = await _searchYouTubeInnertube(trimmed);
-    if (innertube.isNotEmpty) return innertube;
+    final ytMusic = await _searchYouTubeMusicInnertube(trimmed);
+    if (ytMusic.isNotEmpty) return ytMusic;
 
     return _searchYouTubeExplode(trimmed);
   }
 
-  Future<List<TrackItem>> _searchYouTubeInnertube(String query) async {
+  /// Queries music.youtube.com Innertube API with the Songs-only filter param
+  /// (`EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D`) so regular YouTube videos are excluded.
+  Future<List<TrackItem>> _searchYouTubeMusicInnertube(String query) async {
     try {
       final res = await http
           .post(
             Uri.parse(
-                'https://www.youtube.com/youtubei/v1/search?prettyPrint=false'),
+                'https://music.youtube.com/youtubei/v1/search?prettyPrint=false'),
             headers: {
               'Content-Type': 'application/json',
               'User-Agent': browserUa,
+              'Origin': 'https://music.youtube.com',
+              'Referer': 'https://music.youtube.com/',
             },
             body: jsonEncode({
               'context': {
                 'client': {
-                  'clientName': 'WEB',
-                  'clientVersion': '2.20241126.01.00',
+                  'clientName': 'WEB_REMIX',
+                  'clientVersion': '1.20241127.01.00',
                   'hl': 'ru',
                   'gl': 'RU',
                 },
               },
               'query': query,
-              'params': 'EgIQAQ%3D%3D',
+              // Songs-only filter on YouTube Music
+              'params': 'EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D',
             }),
           )
           .timeout(const Duration(seconds: 6));
@@ -391,31 +416,101 @@ class AkoryyMusicService {
       if (res.statusCode != 200) return [];
 
       final data = jsonDecode(res.body) as Map<String, dynamic>;
-      final sections = data['contents']?['twoColumnSearchResultsRenderer']
-              ?['primaryContents']?['sectionListRenderer']?['contents']
-          as List?;
+      final tabs =
+          data['contents']?['tabbedSearchResultsRenderer']?['tabs'] as List?;
+      if (tabs == null || tabs.isEmpty) return [];
+
+      final sections = tabs.first['tabRenderer']?['content']
+          ?['sectionListRenderer']?['contents'] as List?;
       if (sections == null) return [];
 
       final results = <TrackItem>[];
+      final durationRegex = RegExp(r'^\d+:\d{2}(:\d{2})?$');
+
       for (final section in sections) {
-        final items = section['itemSectionRenderer']?['contents'] as List?;
+        final shelf = section['musicShelfRenderer'] as Map<String, dynamic>?;
+        if (shelf == null) continue;
+        final items = shelf['contents'] as List?;
         if (items == null) continue;
+
         for (final entry in items) {
-          final v = entry['videoRenderer'] as Map<String, dynamic>?;
-          if (v == null) continue;
-          final videoId = v['videoId'] as String?;
-          if (videoId == null) continue;
+          final item =
+              entry['musicResponsiveListItemRenderer'] as Map<String, dynamic>?;
+          if (item == null) continue;
 
-          final titleRuns = v['title']?['runs'] as List?;
-          final title = titleRuns?.map((r) => r['text']).join() ?? 'Без названия';
-          final ownerRuns = v['ownerText']?['runs'] as List?;
-          final artist = ownerRuns?.firstOrNull?['text'] as String? ?? 'YouTube';
-          final lengthText =
-              v['lengthText']?['simpleText'] as String? ?? '';
-          if (lengthText.isEmpty) continue; // skip livestreams
+          final videoId = (item['playlistItemData']?['videoId'] as String?) ??
+              (item['overlay']?['musicItemThumbnailOverlayRenderer']?['content']
+                      ?['musicPlayButtonRenderer']?['playNavigationEndpoint']
+                  ?['watchEndpoint']?['videoId'] as String?);
+          if (videoId == null || videoId.isEmpty) continue;
 
+          final flexColumns = item['flexColumns'] as List?;
+          if (flexColumns == null || flexColumns.isEmpty) continue;
+
+          final titleRuns = flexColumns[0]
+                  ['musicResponsiveListItemFlexColumnRenderer']?['text']
+              ?['runs'] as List?;
+          final title =
+              titleRuns?.map((r) => r['text']?.toString() ?? '').join().trim() ??
+                  '';
+          if (title.isEmpty) continue;
+
+          String artist = 'YouTube Music';
+          String lengthText = '';
+          if (flexColumns.length > 1) {
+            final subRuns = flexColumns[1]
+                    ['musicResponsiveListItemFlexColumnRenderer']?['text']
+                ?['runs'] as List?;
+            if (subRuns != null) {
+              final artistParts = <String>[];
+              for (final r in subRuns) {
+                final text = (r['text']?.toString() ?? '').trim();
+                if (text.isEmpty || text == '•') continue;
+                if (durationRegex.hasMatch(text)) {
+                  lengthText = text;
+                  continue;
+                }
+                final lower = text.toLowerCase();
+                if (lower == 'песня' ||
+                    lower == 'song' ||
+                    lower == 'видео' ||
+                    lower == 'video') {
+                  continue;
+                }
+                final hasBrowse = r['navigationEndpoint']?['browseEndpoint'] !=
+                    null;
+                final pageType = r['navigationEndpoint']?['browseEndpoint']
+                            ?['browseEndpointContextSupportedConfigs']
+                        ?['browseEndpointContextMusicConfig']?['pageType']
+                    as String?;
+                if (pageType == 'MUSIC_PAGE_TYPE_ARTIST' ||
+                    (artistParts.isEmpty && !hasBrowse)) {
+                  artistParts.add(text);
+                }
+              }
+              if (artistParts.isNotEmpty) {
+                artist = artistParts.join(', ');
+              }
+            }
+          }
+
+          if (lengthText.isEmpty) continue;
           final durationSec = _parseDurationText(lengthText);
-          if (durationSec <= 0) continue;
+          if (durationSec <= 0 || durationSec > 900) continue;
+
+          String? artUrl;
+          final thumbs = item['thumbnail']?['musicThumbnailRenderer']
+              ?['thumbnail']?['thumbnails'] as List?;
+          if (thumbs != null && thumbs.isNotEmpty) {
+            final rawUrl = thumbs.last['url'] as String?;
+            if (rawUrl != null && rawUrl.isNotEmpty) {
+              artUrl = rawUrl.replaceAll(
+                RegExp(r'=w\d+-h\d+[^&]*'),
+                '=w600-h600-l90-rj',
+              );
+            }
+          }
+          artUrl ??= 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg';
 
           results.add(
             TrackItem(
@@ -426,7 +521,7 @@ class AkoryyMusicService {
               source: 'YT Music',
               duration: lengthText,
               durationSec: durationSec,
-              artworkUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+              artworkUrl: artUrl,
             ),
           );
           if (results.length >= 15) return results;
@@ -434,7 +529,7 @@ class AkoryyMusicService {
       }
       return results;
     } catch (e) {
-      debugPrint('YT Innertube search error: $e');
+      debugPrint('YT Music Innertube search error: $e');
       return [];
     }
   }
@@ -452,22 +547,30 @@ class AkoryyMusicService {
   Future<List<TrackItem>> _searchYouTubeExplode(String query) async {
     try {
       final searchList = await _yt.search
-          .search(query)
+          .search('$query audio')
           .timeout(const Duration(seconds: 6));
-      return searchList.take(12).map((video) {
-        final dur = video.duration ?? const Duration(minutes: 3);
+      final results = <TrackItem>[];
+      for (final video in searchList) {
+        final dur = video.duration;
+        if (dur == null) continue;
+        // Exclude short clips (<30s) and long non-music videos (>12m)
+        if (dur.inSeconds < 30 || dur.inSeconds > 720) continue;
         final remoteId = video.id.value;
-        return TrackItem(
-          id: 'yt_$remoteId',
-          remoteId: remoteId,
-          title: video.title,
-          artist: video.author,
-          source: 'YT Music',
-          duration: formatDuration(dur),
-          durationSec: dur.inSeconds,
-          artworkUrl: video.thumbnails.highResUrl,
+        results.add(
+          TrackItem(
+            id: 'yt_$remoteId',
+            remoteId: remoteId,
+            title: video.title,
+            artist: video.author.replaceAll(' - Topic', ''),
+            source: 'YT Music',
+            duration: formatDuration(dur),
+            durationSec: dur.inSeconds,
+            artworkUrl: video.thumbnails.highResUrl,
+          ),
         );
-      }).toList();
+        if (results.length >= 12) break;
+      }
+      return results;
     } catch (e) {
       debugPrint('YT explode search error: $e');
       _yt.close();
@@ -476,181 +579,222 @@ class AkoryyMusicService {
     }
   }
 
-  /// Searches SoundCloud, YouTube Music, Yandex Music, and Spotify in parallel.
-  Future<List<TrackItem>> searchAll(String query) async {
+  /// Searches the selected [sources] (YouTube Music and/or SoundCloud) in parallel.
+  /// Individual platform failures or timeouts are isolated so remaining
+  /// platforms still return results cleanly.
+  Future<MultiSearchResult> searchPlatforms(
+    String query,
+    Set<MusicSource> sources,
+  ) async {
     final trimmed = query.trim();
-    if (trimmed.isEmpty) return [];
-
-    final results = await Future.wait([
-      searchSoundCloud(trimmed),
-      searchYouTubeMusic(trimmed),
-      searchYandexMusic(trimmed),
-      searchSpotify(trimmed),
-    ]);
-
-    final sc = results[0];
-    final yt = results[1];
-    final ym = results[2];
-    final sp = results[3];
-    final combined = <TrackItem>[];
-    final maxLen = [sc.length, yt.length, ym.length, sp.length]
-        .reduce((a, b) => a > b ? a : b);
-    for (int i = 0; i < maxLen; i++) {
-      if (i < sc.length) combined.add(sc[i]);
-      if (i < ym.length) combined.add(ym[i]);
-      if (i < sp.length) combined.add(sp[i]);
-      if (i < yt.length) combined.add(yt[i]);
+    if (trimmed.isEmpty || sources.isEmpty) {
+      return const MultiSearchResult(tracks: []);
     }
-    return combined;
+
+    final orderedSources = MusicSource.values
+        .where(sources.contains)
+        .toList();
+    final failedSources = <MusicSource>{};
+    final perSourceResults = <MusicSource, List<TrackItem>>{};
+    List<ArtistProfile> artists = const [];
+
+    Future<void> runSource(MusicSource src) async {
+      try {
+        final List<TrackItem> items;
+        switch (src) {
+          case MusicSource.youtubeMusic:
+            items = await searchYouTubeMusic(trimmed)
+                .timeout(const Duration(seconds: 9));
+            break;
+          case MusicSource.soundcloud:
+            items = await searchSoundCloud(trimmed)
+                .timeout(const Duration(seconds: 8));
+            break;
+        }
+        perSourceResults[src] = items;
+      } catch (e) {
+        debugPrint('Multi-search failed for ${src.displayName}: $e');
+        failedSources.add(src);
+        perSourceResults[src] = const [];
+      }
+    }
+
+    final futures = <Future<void>>[
+      for (final src in orderedSources) runSource(src),
+    ];
+
+    if (sources.contains(MusicSource.soundcloud)) {
+      futures.add(() async {
+        try {
+          artists = await searchSoundCloudArtists(trimmed)
+              .timeout(const Duration(seconds: 7));
+        } catch (e) {
+          debugPrint('Multi-search SC artists error: $e');
+        }
+      }());
+    }
+
+    await Future.wait(futures);
+
+    final merged = mergeAndRankResults(
+      query: trimmed,
+      perSourceResults: perSourceResults,
+    );
+
+    return MultiSearchResult(
+      tracks: merged,
+      artists: artists,
+      failedSources: failedSources,
+    );
   }
 
-  Future<List<TrackItem>> searchSpotify(String query) async {
-    final trimmed = query.trim();
-    if (trimmed.isEmpty) return [];
+  /// Combines tracks from YouTube Music and SoundCloud and sorts them by query relevance
+  /// weighted with catalog priority: YouTube Music (1) -> SoundCloud (2).
+  static List<TrackItem> mergeAndRankResults({
+    required String query,
+    required Map<MusicSource, List<TrackItem>> perSourceResults,
+  }) {
+    final normQuery = _normalizeSearchText(query);
+    final queryTokens = _tokenize(normQuery);
+    final queryHasRemixTerm = _remixNoiseTerms.any(normQuery.contains);
 
-    // 1. Try Spotify anonymous web-player token (works in supported regions/VPN)
-    try {
-      final tokRes = await http
-          .get(
-            Uri.parse(
-                'https://open.spotify.com/get_access_token?reason=transport&productType=web_player'),
-            headers: {'User-Agent': browserUa},
-          )
-          .timeout(const Duration(seconds: 3));
-      if (tokRes.statusCode == 200) {
-        final token = jsonDecode(tokRes.body)['accessToken'] as String?;
-        if (token != null && token.isNotEmpty) {
-          final sRes = await http
-              .get(
-                Uri.parse(
-                    'https://api.spotify.com/v1/search?q=${Uri.encodeComponent(trimmed)}&type=track&limit=15'),
-                headers: {
-                  'Authorization': 'Bearer $token',
-                  'User-Agent': browserUa,
-                },
-              )
-              .timeout(const Duration(seconds: 5));
-          if (sRes.statusCode == 200) {
-            final items =
-                (jsonDecode(sRes.body)['tracks']?['items'] as List?) ?? [];
-            final results = <TrackItem>[];
-            for (final t in items) {
-              final id = t['id']?.toString();
-              final title = t['name'] as String?;
-              if (id == null || title == null) continue;
-              final artists = ((t['artists'] as List?) ?? [])
-                  .map((a) => a['name']?.toString() ?? '')
-                  .where((n) => n.isNotEmpty)
-                  .join(', ');
-              final ms = (t['duration_ms'] as int?) ?? 180000;
-              final dur = Duration(milliseconds: ms);
-              final images = (t['album']?['images'] as List?) ?? [];
-              final art = images.isNotEmpty ? images.first['url'] as String? : null;
-              results.add(TrackItem(
-                id: 'sp_$id',
-                remoteId: id,
-                title: title,
-                artist: artists.isNotEmpty ? artists : 'Spotify',
-                source: 'Spotify',
-                duration: formatDuration(dur),
-                durationSec: dur.inSeconds,
-                artworkUrl: art,
-              ));
-            }
-            if (results.isNotEmpty) return results;
-          }
-        }
-      }
-    } catch (_) {}
+    final scored = <_ScoredTrack>[];
+    final seenIds = <String>{};
 
-    // 2. Fallback to public catalog metadata when Spotify anonymous token is geo-blocked
-    try {
-      final res = await http
-          .get(
-            Uri.parse(
-                'https://itunes.apple.com/search?term=${Uri.encodeComponent(trimmed)}&media=music&entity=song&limit=15'),
-            headers: {'User-Agent': browserUa},
-          )
-          .timeout(const Duration(seconds: 5));
-      if (res.statusCode != 200) return [];
-      final data = jsonDecode(res.body) as Map<String, dynamic>;
-      final list = (data['results'] as List?) ?? [];
-      final results = <TrackItem>[];
-      for (final item in list) {
-        final id = item['trackId']?.toString();
-        final title = item['trackName'] as String?;
-        if (id == null || title == null) continue;
-        final artist = (item['artistName'] as String?) ?? 'Spotify';
-        final ms = (item['trackTimeMillis'] as int?) ?? 180000;
-        final dur = Duration(milliseconds: ms);
-        final rawArt = item['artworkUrl100'] as String?;
-        results.add(TrackItem(
-          id: 'sp_$id',
-          remoteId: id,
-          title: title,
-          artist: artist,
-          source: 'Spotify',
-          duration: formatDuration(dur),
-          durationSec: dur.inSeconds,
-          artworkUrl: rawArt?.replaceAll('100x100bb', '500x500bb'),
+    for (final src in MusicSource.values) {
+      final list = perSourceResults[src];
+      if (list == null || list.isEmpty) continue;
+
+      for (int idx = 0; idx < list.length; idx++) {
+        final track = list[idx];
+        if (!seenIds.add(track.id)) continue;
+
+        final score = _computeTrackScore(
+          track: track,
+          source: src,
+          indexInSource: idx,
+          normQuery: normQuery,
+          queryTokens: queryTokens,
+          queryHasRemixTerm: queryHasRemixTerm,
+        );
+        scored.add(_ScoredTrack(
+          track: track,
+          score: score,
+          priorityRank: src.priorityRank,
+          indexInSource: idx,
         ));
       }
-      return results;
-    } catch (e) {
-      debugPrint('Spotify catalog fallback error: $e');
-      return [];
     }
+
+    scored.sort((a, b) {
+      final byScore = b.score.compareTo(a.score);
+      if (byScore != 0) return byScore;
+      final byPriority = a.priorityRank.compareTo(b.priorityRank);
+      if (byPriority != 0) return byPriority;
+      return a.indexInSource.compareTo(b.indexInSource);
+    });
+
+    return scored.map((e) => e.track).toList();
   }
 
-  Future<List<TrackItem>> searchYandexMusic(String query) async {
-    final trimmed = query.trim();
-    if (trimmed.isEmpty) return [];
-    try {
-      final uri = Uri.parse(
-        'https://api.music.yandex.net/search'
-        '?text=${Uri.encodeComponent(trimmed)}&type=track&page=0',
-      );
-      final res = await http
-          .get(uri, headers: {'User-Agent': browserUa})
-          .timeout(const Duration(seconds: 5));
-      if (res.statusCode != 200) return [];
+  static const List<String> _remixNoiseTerms = [
+    'remix',
+    'slowed',
+    'reverb',
+    'nightcore',
+    'sped up',
+    'speed up',
+    '8d',
+    'mashup',
+    'bass boosted',
+    'type beat',
+    'karaoke',
+    'instrumental',
+    'cover',
+    'flip',
+    'bootleg',
+  ];
 
-      final data = jsonDecode(res.body) as Map<String, dynamic>;
-      final list = (data['result']?['tracks']?['results'] as List?) ?? [];
-      final results = <TrackItem>[];
-      for (final item in list.take(15)) {
-        final id = item['id']?.toString();
-        final title = item['title'] as String?;
-        if (id == null || title == null || title.isEmpty) continue;
-        final artists = ((item['artists'] as List?) ?? [])
-            .map((a) => a['name']?.toString() ?? '')
-            .where((n) => n.isNotEmpty)
-            .join(', ');
-        final ms = (item['durationMs'] as int?) ?? 180000;
-        final dur = Duration(milliseconds: ms);
-        final rawCover = item['coverUri'] as String?;
-        final artUrl = rawCover != null && rawCover.isNotEmpty
-            ? 'https://${rawCover.replaceAll('%%', '400x400')}'
-            : null;
+  static String _normalizeSearchText(String input) {
+    return input
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^\p{L}\p{N}\s]+', unicode: true), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
 
-        results.add(
-          TrackItem(
-            id: 'ym_$id',
-            remoteId: id,
-            title: title,
-            artist: artists.isNotEmpty ? artists : 'Яндекс Музыка',
-            source: 'Яндекс',
-            duration: formatDuration(dur),
-            durationSec: dur.inSeconds,
-            artworkUrl: artUrl,
-          ),
-        );
+  static List<String> _tokenize(String normalized) {
+    if (normalized.isEmpty) return const [];
+    return normalized.split(' ').where((t) => t.isNotEmpty).toList();
+  }
+
+  static double _computeTrackScore({
+    required TrackItem track,
+    required MusicSource source,
+    required int indexInSource,
+    required String normQuery,
+    required List<String> queryTokens,
+    required bool queryHasRemixTerm,
+  }) {
+    final normTitle = _normalizeSearchText(track.title);
+    final normArtist = _normalizeSearchText(track.artist);
+    final combined = '$normArtist $normTitle'.trim();
+
+    double score = 0.0;
+
+    // 1. Catalog priority weight (YT Music > SoundCloud)
+    score += source.priorityWeight;
+
+    // 2. Platform's own ranking position (earlier = more relevant)
+    score += ((15 - indexInSource).clamp(0, 15)) * 1.1;
+
+    // 3. Exact / prefix / phrase relevance
+    if (normQuery.isNotEmpty) {
+      if (normTitle == normQuery || combined == normQuery) {
+        score += 55.0;
+      } else if (normTitle.startsWith(normQuery) ||
+          normArtist == normQuery) {
+        score += 36.0;
+      } else if (normTitle.contains(normQuery) ||
+          combined.contains(normQuery)) {
+        score += 24.0;
       }
-      return results;
-    } catch (e) {
-      debugPrint('YM search error: $e');
-      return [];
     }
+
+    // 4. Token coverage across title and artist
+    if (queryTokens.isNotEmpty) {
+      int matchedInTitle = 0;
+      int matchedInCombined = 0;
+      for (final token in queryTokens) {
+        if (normTitle.contains(token)) matchedInTitle++;
+        if (combined.contains(token)) matchedInCombined++;
+      }
+      final titleRatio = matchedInTitle / queryTokens.length;
+      final combinedRatio = matchedInCombined / queryTokens.length;
+      score += titleRatio * 24.0;
+      score += combinedRatio * 28.0;
+      if (matchedInCombined == queryTokens.length) {
+        score += 14.0;
+      }
+    }
+
+    // 5. Demote unofficial remixes / slowed / nightcore unless explicitly requested
+    if (!queryHasRemixTerm) {
+      for (final term in _remixNoiseTerms) {
+        if (normTitle.contains(term)) {
+          score -= 18.0;
+          break;
+        }
+      }
+    }
+
+    return score;
+  }
+
+  /// Searches all supported platforms (YouTube Music & SoundCloud) in parallel with priority ranking.
+  Future<List<TrackItem>> searchAll(String query) async {
+    final res = await searchPlatforms(query, MusicSource.values.toSet());
+    return res.tracks;
   }
 
   Future<List<ResolvedStream>> resolveStreams(TrackItem track) async {
@@ -660,31 +804,84 @@ class AkoryyMusicService {
     }
 
     final streams = <ResolvedStream>[];
-    if (track.isSoundCloud) {
+    if (track.isSoundCloud && track.streamTranscodingUrl != null) {
       await _resolveSoundCloudStream(track, streams);
-    } else if (track.source == 'Яндекс' || track.source == 'Spotify') {
-      final q = '${track.artist} ${track.title}';
-      final scMatches = await searchSoundCloud(q);
-      if (scMatches.isNotEmpty) {
-        await _resolveSoundCloudStream(scMatches.first, streams);
-      }
-      if (streams.isEmpty) {
-        final ytMatches = await searchYouTubeMusic(q);
-        if (ytMatches.isNotEmpty) {
-          await _resolveYouTubeStream(ytMatches.first.remoteId, streams);
-        }
-      }
-    } else {
+    } else if (track.source == 'YT Music' || track.id.startsWith('yt_')) {
       await _resolveYouTubeStream(track.remoteId, streams);
+    } else {
+      await _resolveCatalogFallbackStreams(track, streams);
     }
 
     if (streams.isNotEmpty) {
       _streamCache[track.id] = _CachedStreamEntry(
         streams,
-        DateTime.now().add(const Duration(minutes: 10)),
+        DateTime.now().add(const Duration(minutes: 25)),
       );
     }
     return streams;
+  }
+
+  /// First-winner parallel race via SoundCloud and YouTube Music for tracks
+  /// imported from external playlists (Yandex, Spotify, Deezer, etc.).
+  Future<void> _resolveCatalogFallbackStreams(
+    TrackItem track,
+    List<ResolvedStream> out,
+  ) async {
+    final cleanTitle = track.title
+        .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), '')
+        .trim();
+    final q =
+        '${track.artist} ${cleanTitle.isNotEmpty ? cleanTitle : track.title}';
+
+    final winner = Completer<List<ResolvedStream>>();
+    int remaining = 2;
+
+    void finishOne(List<ResolvedStream> found) {
+      if (found.isNotEmpty && !winner.isCompleted) {
+        winner.complete(found);
+        return;
+      }
+      remaining--;
+      if (remaining <= 0 && !winner.isCompleted) {
+        winner.complete(const []);
+      }
+    }
+
+    // Pipeline A: SoundCloud
+    () async {
+      try {
+        final scMatches = await searchSoundCloud(q)
+            .timeout(const Duration(seconds: 4), onTimeout: () => const []);
+        if (scMatches.isNotEmpty && !winner.isCompleted) {
+          final scOut = <ResolvedStream>[];
+          await _resolveSoundCloudStream(scMatches.first, scOut)
+              .timeout(const Duration(seconds: 4), onTimeout: () {});
+          finishOne(scOut);
+          return;
+        }
+      } catch (_) {}
+      finishOne(const []);
+    }();
+
+    // Pipeline B: YouTube Music
+    () async {
+      try {
+        final ytMatches = await searchYouTubeMusic(q)
+            .timeout(const Duration(seconds: 5), onTimeout: () => const []);
+        if (ytMatches.isNotEmpty && !winner.isCompleted) {
+          final ytOut = <ResolvedStream>[];
+          await _resolveYouTubeStream(ytMatches.first.remoteId, ytOut)
+              .timeout(const Duration(seconds: 5), onTimeout: () {});
+          finishOne(ytOut);
+          return;
+        }
+      } catch (_) {}
+      finishOne(const []);
+    }();
+
+    final resolved = await winner.future
+        .timeout(const Duration(seconds: 8), onTimeout: () => const []);
+    out.addAll(resolved);
   }
 
   Future<void> _resolveSoundCloudStream(
@@ -762,12 +959,157 @@ class AkoryyMusicService {
     }
   }
 
+  String preferredFileExtension(ResolvedStream stream) {
+    final mime = (stream.mimeType ?? '').toLowerCase();
+    final url = stream.url.toLowerCase();
+    if (mime.contains('mpeg') || mime.contains('mp3') || url.contains('.mp3')) {
+      return 'mp3';
+    }
+    if (mime.contains('webm') || url.contains('.webm')) {
+      return 'webm';
+    }
+    if (mime.contains('ogg') || url.contains('.ogg')) {
+      return 'ogg';
+    }
+    return 'm4a';
+  }
+
+  /// Resolves streams prioritized for offline downloading:
+  /// 1) Direct progressive streams from the track's own source.
+  /// 2) Unencrypted HLS streams (supported by [downloadToFile]).
+  /// 3) YouTube Music progressive fallback if the primary source has no progressive stream.
+  Future<List<ResolvedStream>> resolveDownloadableStreams(
+    TrackItem track,
+  ) async {
+    final primary = await resolveStreams(track);
+    final progressive = primary.where((s) => !s.isHls).toList();
+    final hls = primary.where((s) => s.isHls).toList();
+
+    if (progressive.isNotEmpty) {
+      return [...progressive, ...hls];
+    }
+
+    // Try YouTube Music progressive fallback so HLS-only SoundCloud tracks also download reliably.
+    final fallback = <ResolvedStream>[];
+    try {
+      final cleanTitle = track.title
+          .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), '')
+          .trim();
+      final q =
+          '${track.artist} ${cleanTitle.isNotEmpty ? cleanTitle : track.title}';
+      final ytMatches = await searchYouTubeMusic(q)
+          .timeout(const Duration(seconds: 6), onTimeout: () => const []);
+      if (ytMatches.isNotEmpty) {
+        await _resolveYouTubeStream(ytMatches.first.remoteId, fallback)
+            .timeout(const Duration(seconds: 6), onTimeout: () {});
+      }
+    } catch (e) {
+      debugPrint('Download YT fallback error: $e');
+    }
+
+    return [
+      ...fallback.where((s) => !s.isHls),
+      ...hls,
+    ];
+  }
+
+  Future<bool> _downloadHlsToFile(
+    ResolvedStream stream,
+    File targetFile,
+    void Function(double progress)? onProgress,
+  ) async {
+    final client = http.Client();
+    IOSink? sink;
+    try {
+      var playlistUri = Uri.parse(stream.url);
+      var res = await client
+          .get(playlistUri, headers: stream.headers)
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode != 200) return false;
+
+      var body = res.body;
+      // Follow master playlist if needed
+      if (body.contains('#EXT-X-STREAM-INF')) {
+        final lines = body.split(RegExp(r'\r?\n'));
+        String? variantLine;
+        for (final line in lines) {
+          final trimmed = line.trim();
+          if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
+          variantLine = trimmed;
+          break;
+        }
+        if (variantLine == null) return false;
+        playlistUri = playlistUri.resolve(variantLine);
+        res = await client
+            .get(playlistUri, headers: stream.headers)
+            .timeout(const Duration(seconds: 10));
+        if (res.statusCode != 200) return false;
+        body = res.body;
+      }
+
+      // Bail out on encrypted HLS streams
+      if (body.contains('#EXT-X-KEY:') && !body.contains('METHOD=NONE')) {
+        return false;
+      }
+
+      final segmentUris = <Uri>[];
+      final lines = body.split(RegExp(r'\r?\n'));
+      for (final rawLine in lines) {
+        final line = rawLine.trim();
+        if (line.isEmpty) continue;
+        if (line.startsWith('#EXT-X-MAP:')) {
+          final match = RegExp(r'URI="([^"]+)"').firstMatch(line);
+          if (match != null) {
+            segmentUris.add(playlistUri.resolve(match.group(1)!));
+          }
+          continue;
+        }
+        if (line.startsWith('#')) continue;
+        segmentUris.add(playlistUri.resolve(line));
+      }
+
+      if (segmentUris.isEmpty) return false;
+
+      final activeSink = targetFile.openWrite();
+      sink = activeSink;
+      for (int i = 0; i < segmentUris.length; i++) {
+        final segRes = await client
+            .get(segmentUris[i], headers: stream.headers)
+            .timeout(const Duration(seconds: 12));
+        if (segRes.statusCode != 200 && segRes.statusCode != 206) {
+          await activeSink.close();
+          sink = null;
+          if (await targetFile.exists()) await targetFile.delete();
+          return false;
+        }
+        activeSink.add(segRes.bodyBytes);
+        onProgress?.call(((i + 1) / segmentUris.length).clamp(0.0, 1.0));
+      }
+      await activeSink.close();
+      sink = null;
+      return await targetFile.length() > 10000;
+    } catch (e) {
+      debugPrint('HLS download error: $e');
+      try {
+        await sink?.close();
+      } catch (_) {}
+      if (await targetFile.exists()) {
+        await targetFile.delete();
+      }
+      return false;
+    } finally {
+      client.close();
+    }
+  }
+
   Future<bool> downloadToFile(
     ResolvedStream stream,
     File targetFile,
     void Function(double progress)? onProgress,
   ) async {
-    if (stream.isHls) return false;
+    if (stream.isHls) {
+      return _downloadHlsToFile(stream, targetFile, onProgress);
+    }
     final client = http.Client();
     try {
       final knownTotal = stream.totalBytes;
@@ -978,6 +1320,56 @@ class AkoryyMusicService {
     }
   }
 
+  Future<String> _expandRedirectUrl(String rawUrl) async {
+    final parsed = Uri.tryParse(rawUrl);
+    if (parsed == null) return rawUrl;
+    final host = parsed.host.toLowerCase();
+    if (!host.contains('ya.cc') && !host.contains('clck.ru')) {
+      return rawUrl;
+    }
+    final client = http.Client();
+    try {
+      final req = http.Request('GET', parsed)
+        ..followRedirects = true
+        ..headers['User-Agent'] = browserUa;
+      final res = await client.send(req).timeout(const Duration(seconds: 8));
+      await res.stream.drain<void>();
+      return res.request?.url.toString() ?? rawUrl;
+    } catch (_) {
+      return rawUrl;
+    } finally {
+      client.close();
+    }
+  }
+
+  TrackItem? _parseYandexTrackMap(Map<String, dynamic> t) {
+    final id = t['id']?.toString();
+    final tTitle = t['title'] as String?;
+    if (id == null || tTitle == null || tTitle.isEmpty) return null;
+
+    final artists = ((t['artists'] as List?) ?? [])
+        .map((a) => a['name']?.toString() ?? '')
+        .where((n) => n.isNotEmpty)
+        .join(', ');
+    final ms = (t['durationMs'] as num?)?.toInt() ?? 180000;
+    final dur = Duration(milliseconds: ms);
+    final rawCover = t['coverUri'] as String?;
+    final artUrl = rawCover != null && rawCover.isNotEmpty
+        ? 'https://${rawCover.replaceAll('%%', '400x400')}'
+        : null;
+
+    return TrackItem(
+      id: 'ym_$id',
+      remoteId: id,
+      title: tTitle,
+      artist: artists.isNotEmpty ? artists : 'Яндекс Музыка',
+      source: 'Яндекс',
+      duration: formatDuration(dur),
+      durationSec: dur.inSeconds,
+      artworkUrl: artUrl,
+    );
+  }
+
   Future<ImportedPlaylistData> importYandexMusicPlaylist(
     String rawInput, {
     bool preferSoundCloud = true,
@@ -985,74 +1377,167 @@ class AkoryyMusicService {
   }) async {
     try {
       final urlMatch = RegExp(r'https?://[^\s]+').firstMatch(rawInput);
-      final url = urlMatch?.group(0) ?? rawInput.trim();
+      var url = urlMatch?.group(0) ?? rawInput.trim();
+      url = await _expandRedirectUrl(url);
 
       Uri? apiUri;
       final userPl =
           RegExp(r'users/([^/]+)/playlists/(\d+)').firstMatch(url);
+      final iframePl =
+          RegExp(r'iframe/playlist/([^/]+)/(\d+)').firstMatch(url);
+
       if (userPl != null) {
         apiUri = Uri.parse(
-          'https://api.music.yandex.net/users/${userPl.group(1)}/playlists/${userPl.group(2)}',
+          'https://api.music.yandex.net/users/${userPl.group(1)}/playlists/${userPl.group(2)}?rich-tracks=true',
+        );
+      } else if (iframePl != null) {
+        apiUri = Uri.parse(
+          'https://api.music.yandex.net/users/${iframePl.group(1)}/playlists/${iframePl.group(2)}?rich-tracks=true',
         );
       } else {
-        final uuidPl = RegExp(r'playlists/([^/?#]+)').firstMatch(url);
-        if (uuidPl != null) {
+        final uuidPl = RegExp(r'playlists?/([^/?#\s]+)').firstMatch(url);
+        final bareUuid = RegExp(
+          r'^(?:[a-z]{2}\.)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        ).firstMatch(url.trim());
+        final slug = uuidPl?.group(1) ?? bareUuid?.group(0);
+        if (slug != null && slug.isNotEmpty) {
           apiUri = Uri.parse(
-            'https://api.music.yandex.net/playlist/${uuidPl.group(1)}',
+            'https://api.music.yandex.net/playlist/$slug?rich-tracks=true',
           );
         }
       }
-      if (apiUri == null) return const ImportedPlaylistData(tracks: []);
+
+      if (apiUri == null) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error: 'Некорректная ссылка на плейлист Яндекс Музыки',
+        );
+      }
+
+      final ymHeaders = {
+        'User-Agent': browserUa,
+        'Accept': 'application/json',
+        'Accept-Language': 'ru',
+      };
 
       final res = await http
-          .get(apiUri, headers: {'User-Agent': browserUa})
-          .timeout(const Duration(seconds: 8));
-      if (res.statusCode != 200) return const ImportedPlaylistData(tracks: []);
+          .get(apiUri, headers: ymHeaders)
+          .timeout(const Duration(seconds: 20));
+
+      if (res.statusCode == 404 || res.statusCode == 403 || res.statusCode == 401) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error:
+              'Плейлист приватный или недоступен. Откройте доступ к плейлисту в настройках Яндекс Музыки.',
+        );
+      }
+      if (res.statusCode == 451) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error: 'Яндекс Музыка ограничила доступ (попробуйте отключить VPN)',
+        );
+      }
+      if (res.statusCode != 200) {
+        return ImportedPlaylistData(
+          tracks: [],
+          error: 'Яндекс Музыка вернула ошибку (${res.statusCode})',
+        );
+      }
 
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       final result = data['result'] as Map<String, dynamic>?;
-      if (result == null) return const ImportedPlaylistData(tracks: []);
+      if (result == null) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error: 'Не удалось прочитать ответ Яндекс Музыки',
+        );
+      }
 
       final title = result['title'] as String?;
       final rawTracks = (result['tracks'] as List?) ?? [];
       final tracks = <TrackItem>[];
+      final missingTrackIds = <String>[];
+
       for (final item in rawTracks) {
-        final t = (item['track'] as Map<String, dynamic>?) ??
-            (item as Map<String, dynamic>?);
-        if (t == null) continue;
-        final id = t['id']?.toString();
-        final tTitle = t['title'] as String?;
-        if (id == null || tTitle == null || tTitle.isEmpty) continue;
+        if (item is! Map) continue;
+        final map = Map<String, dynamic>.from(item);
+        final nested = map['track'];
+        if (nested is Map) {
+          final parsed = _parseYandexTrackMap(Map<String, dynamic>.from(nested));
+          if (parsed != null) {
+            tracks.add(parsed);
+            continue;
+          }
+        }
+        final direct = _parseYandexTrackMap(map);
+        if (direct != null) {
+          tracks.add(direct);
+          continue;
+        }
+        final stubId = map['id']?.toString();
+        if (stubId != null && stubId.isNotEmpty) {
+          final albumId = map['albumId']?.toString();
+          missingTrackIds.add(
+            albumId != null && albumId.isNotEmpty ? '$stubId:$albumId' : stubId,
+          );
+        }
+      }
 
-        final artists = ((t['artists'] as List?) ?? [])
-            .map((a) => a['name']?.toString() ?? '')
-            .where((n) => n.isNotEmpty)
-            .join(', ');
-        final ms = (t['durationMs'] as int?) ?? 180000;
-        final dur = Duration(milliseconds: ms);
-        final rawCover = t['coverUri'] as String?;
-        final artUrl = rawCover != null && rawCover.isNotEmpty
-            ? 'https://${rawCover.replaceAll('%%', '400x400')}'
-            : null;
+      if (missingTrackIds.isNotEmpty) {
+        int done = tracks.length;
+        final total = tracks.length + missingTrackIds.length;
+        for (int i = 0; i < missingTrackIds.length; i += 100) {
+          final batch = missingTrackIds.skip(i).take(100).toList();
+          try {
+            final batchRes = await http
+                .post(
+                  Uri.parse('https://api.music.yandex.net/tracks'),
+                  headers: {
+                    ...ymHeaders,
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                  },
+                  body: {'track-ids': batch.join(',')},
+                )
+                .timeout(const Duration(seconds: 15));
+            if (batchRes.statusCode == 200) {
+              final batchJson =
+                  jsonDecode(batchRes.body) as Map<String, dynamic>;
+              final list = (batchJson['result'] as List?) ?? [];
+              for (final raw in list) {
+                if (raw is Map) {
+                  final parsed =
+                      _parseYandexTrackMap(Map<String, dynamic>.from(raw));
+                  if (parsed != null) tracks.add(parsed);
+                }
+              }
+            }
+          } catch (e) {
+            debugPrint('YM tracks batch fetch error: $e');
+          }
+          done += batch.length;
+          onProgress?.call(done.clamp(0, total), total);
+        }
+      }
 
-        tracks.add(
-          TrackItem(
-            id: 'ym_$id',
-            remoteId: id,
-            title: tTitle,
-            artist: artists.isNotEmpty ? artists : 'Яндекс Музыка',
-            source: 'Яндекс',
-            duration: formatDuration(dur),
-            durationSec: dur.inSeconds,
-            artworkUrl: artUrl,
-          ),
+      if (tracks.isEmpty) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error: 'В плейлисте нет доступных треков',
         );
       }
 
       return ImportedPlaylistData(title: title, tracks: tracks);
+    } on TimeoutException {
+      return const ImportedPlaylistData(
+        tracks: [],
+        error: 'Превышено время ожидания Яндекс Музыки (проверьте сеть/VPN)',
+      );
     } catch (e) {
       debugPrint('YM playlist import error: $e');
-      return const ImportedPlaylistData(tracks: []);
+      return const ImportedPlaylistData(
+        tracks: [],
+        error: 'Ошибка подключения к Яндекс Музыке (проверьте сеть/VPN)',
+      );
     }
   }
 
@@ -1126,9 +1611,207 @@ class AkoryyMusicService {
     }
   }
 
+  Future<ImportedPlaylistData> importDeezerPlaylist(
+    String rawInput, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    try {
+      var url = rawInput.trim();
+      if (url.contains('deezer.page.link') || url.contains('dzr.page.link')) {
+        try {
+          final client = HttpClient();
+          final req = await client.getUrl(Uri.parse(url));
+          req.followRedirects = true;
+          final resp = await req.close().timeout(const Duration(seconds: 8));
+          final finalUri = resp.redirects.isNotEmpty
+              ? resp.redirects.last.location.toString()
+              : url;
+          url = finalUri;
+          client.close();
+        } catch (_) {}
+      }
+
+      final match = RegExp(r'playlist/(\d+)').firstMatch(url) ??
+          RegExp(r'^(\d+)$').firstMatch(url);
+      if (match == null) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error: 'Укажите корректную ссылку на плейлист Deezer (deezer.com/playlist/...)',
+        );
+      }
+
+      final playlistId = match.group(1)!;
+      final res = await http
+          .get(
+            Uri.parse('https://api.deezer.com/playlist/$playlistId'),
+            headers: {'Accept': 'application/json', 'User-Agent': browserUa},
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (res.statusCode != 200) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error: 'Не удалось загрузить плейлист Deezer',
+        );
+      }
+
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      if (data.containsKey('error')) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error: 'Плейлист Deezer недоступен или приватный',
+        );
+      }
+
+      final title = (data['title'] as String?)?.trim();
+      final rawTracks = (data['tracks']?['data'] as List?) ?? const [];
+      final tracks = <TrackItem>[];
+      final total = rawTracks.length;
+
+      for (int i = 0; i < rawTracks.length; i++) {
+        final item = rawTracks[i];
+        if (item is! Map) continue;
+        final id = item['id']?.toString();
+        final tTitle = (item['title'] as String?)?.trim();
+        if (id == null || tTitle == null || tTitle.isEmpty) continue;
+        final artist = (item['artist']?['name'] as String?)?.trim() ?? 'Deezer';
+        final durSec = (item['duration'] as num?)?.toInt() ?? 180;
+        final cover = (item['album']?['cover_big'] as String?) ??
+            (item['album']?['cover_medium'] as String?) ??
+            (item['album']?['cover'] as String?);
+        tracks.add(
+          TrackItem(
+            id: 'dz_$id',
+            remoteId: id,
+            title: tTitle,
+            artist: artist,
+            source: 'Deezer',
+            duration: formatDuration(Duration(seconds: durSec)),
+            durationSec: durSec,
+            artworkUrl: cover,
+          ),
+        );
+        onProgress?.call(i + 1, total);
+      }
+
+      return ImportedPlaylistData(title: title, tracks: tracks);
+    } catch (e) {
+      debugPrint('Deezer playlist import error: $e');
+      return const ImportedPlaylistData(
+        tracks: [],
+        error: 'Ошибка загрузки плейлиста Deezer',
+      );
+    }
+  }
+
+  Future<ImportedPlaylistData> importVkMusicPlaylist(
+    String rawInput, {
+    void Function(int done, int total)? onProgress,
+  }) async {
+    try {
+      final url = rawInput.trim();
+      final uri = Uri.tryParse(url);
+      if (uri == null ||
+          (!url.toLowerCase().contains('vk.com') &&
+              !url.toLowerCase().contains('vk.ru'))) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error: 'Укажите ссылку на плейлист VK Музыки (vk.com/music/playlist/...)',
+        );
+      }
+
+      final res = await http
+          .get(
+            uri,
+            headers: {
+              'User-Agent': mobileUa,
+              'Accept-Language': 'ru-RU,ru;q=0.9',
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+
+      if (res.statusCode != 200) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error: 'Не удалось открыть страницу плейлиста VK Музыки',
+        );
+      }
+
+      final html = res.body;
+      String? title;
+      final titleMatch =
+          RegExp(r'<meta[^>]+property="og:title"[^>]+content="([^"]+)"')
+              .firstMatch(html);
+      if (titleMatch != null) {
+        title = titleMatch.group(1)?.replaceAll('&quot;', '"').trim();
+      }
+
+      final queries = <String>[];
+      final itemReg = RegExp(
+        r'class="[^"]*ai_artist[^"]*"[^>]*>([^<]+)<.*?class="[^"]*ai_title[^"]*"[^>]*>([^<]+)<',
+        dotAll: true,
+      );
+      for (final m in itemReg.allMatches(html)) {
+        final artist = m.group(1)?.trim() ?? '';
+        final song = m.group(2)?.trim() ?? '';
+        if (artist.isNotEmpty && song.isNotEmpty) {
+          queries.add('$artist - $song');
+        }
+      }
+
+      if (queries.isEmpty) {
+        final jsonTrackReg =
+            RegExp(r'"artist"\s*:\s*"([^"]+)"[^}]*"title"\s*:\s*"([^"]+)"');
+        for (final m in jsonTrackReg.allMatches(html)) {
+          final artist = m.group(1)?.trim() ?? '';
+          final song = m.group(2)?.trim() ?? '';
+          if (artist.isNotEmpty && song.isNotEmpty) {
+            queries.add('$artist - $song');
+          }
+        }
+      }
+
+      if (queries.isEmpty) {
+        return const ImportedPlaylistData(
+          tracks: [],
+          error:
+              'VK ограничил доступ к этому плейлисту. Сделайте его публичным или импортируйте треки через «Импорт списка».',
+        );
+      }
+
+      final uniqueQueries = queries.toSet().take(100).toList();
+      final tracks = await importFromTextLines(
+        uniqueQueries,
+        preferredSource: MusicSource.soundcloud,
+        onProgress: onProgress,
+      );
+      return ImportedPlaylistData(
+        title: (title != null && title.isNotEmpty) ? title : 'VK Музыка',
+        tracks: tracks,
+      );
+    } catch (e) {
+      debugPrint('VK playlist import error: $e');
+      return const ImportedPlaylistData(
+        tracks: [],
+        error: 'Ошибка загрузки плейлиста VK Музыки',
+      );
+    }
+  }
+
+  Future<List<TrackItem>> _searchSingleSource(
+    MusicSource source,
+    String query,
+  ) {
+    return switch (source) {
+      MusicSource.youtubeMusic => searchYouTubeMusic(query),
+      MusicSource.soundcloud => searchSoundCloud(query),
+    };
+  }
+
   Future<List<TrackItem>> importFromTextLines(
     List<String> lines, {
     bool preferSoundCloud = true,
+    MusicSource? preferredSource,
     void Function(int done, int total)? onProgress,
   }) async {
     final cleanLines = lines
@@ -1138,20 +1821,26 @@ class AkoryyMusicService {
     final results = <TrackItem>[];
     int done = 0;
 
+    final primary = preferredSource ??
+        (preferSoundCloud ? MusicSource.soundcloud : MusicSource.youtubeMusic);
+    final fallbackOrder = <MusicSource>[
+      primary,
+      if (primary != MusicSource.soundcloud) MusicSource.soundcloud,
+      if (primary != MusicSource.youtubeMusic) MusicSource.youtubeMusic,
+    ];
+
     // Resolve in batches of 6 in parallel so 160+ track playlists import quickly
     for (int i = 0; i < cleanLines.length; i += 6) {
       final batch = cleanLines.skip(i).take(6).toList();
       final batchResults = await Future.wait(batch.map((raw) async {
         final query = raw.replaceAll('—', '-').replaceAll('–', '-');
-        var found = preferSoundCloud
-            ? await searchSoundCloud(query)
-            : await searchYouTubeMusic(query);
-        if (found.isEmpty) {
-          found = preferSoundCloud
-              ? await searchYouTubeMusic(query)
-              : await searchSoundCloud(query);
+        for (final src in fallbackOrder) {
+          try {
+            final found = await _searchSingleSource(src, query);
+            if (found.isNotEmpty) return found.first;
+          } catch (_) {}
         }
-        return found.isNotEmpty ? found.first : null;
+        return null;
       }));
       for (final item in batchResults) {
         if (item != null) results.add(item);
@@ -1162,7 +1851,206 @@ class AkoryyMusicService {
     return results;
   }
 
+  // ===========================================================================
+  // МОЯ ВОЛНА — STYLE-SIMILAR RECOMMENDATIONS BASED ON USER PLAYLISTS
+  // ===========================================================================
+
+  static String _cleanArtistToken(String raw) {
+    var s = raw
+        .replaceAll(RegExp(r'[\u2600-\u27BF\uE000-\uF8FF★☆•·|]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return s;
+  }
+
+  static List<String> _extractArtistsFromTrack(TrackItem t) {
+    final raw = t.artist;
+    if (raw.trim().isEmpty) return const [];
+    final lower = raw.toLowerCase();
+    if (lower == 'soundcloud' ||
+        lower == 'yt music' ||
+        lower == 'youtube music' ||
+        lower == 'unknown') {
+      return const [];
+    }
+    final parts = raw.split(
+      RegExp(
+        r'\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\bw/\b|\bx\b|×)\s*',
+        caseSensitive: false,
+      ),
+    );
+    final result = <String>[];
+    for (final p in parts) {
+      final cleaned = _cleanArtistToken(p);
+      if (cleaned.length >= 2) {
+        result.add(cleaned);
+      }
+    }
+    return result;
+  }
+
+  /// Builds a personalized "My Wave" queue maximally matching the style of
+  /// [seedTracks] (user's playlists + liked tracks). If [anchorTrack] is
+  /// provided, prioritizes style/artists around that track.
+  Future<List<TrackItem>> buildMyWave(
+    List<TrackItem> seedTracks, {
+    TrackItem? anchorTrack,
+    int limit = 45,
+  }) async {
+    if (seedTracks.isEmpty && anchorTrack == null) return const [];
+
+    final rng = Random();
+    final artistWeights = <String, int>{};
+    final artistDisplay = <String, String>{};
+
+    void addWeight(String artist, int weight) {
+      final key = artist.toLowerCase();
+      artistWeights[key] = (artistWeights[key] ?? 0) + weight;
+      artistDisplay.putIfAbsent(key, () => artist);
+    }
+
+    if (anchorTrack != null) {
+      for (final a in _extractArtistsFromTrack(anchorTrack)) {
+        addWeight(a, 10);
+      }
+    }
+    for (final t in seedTracks) {
+      for (final a in _extractArtistsFromTrack(t)) {
+        addWeight(a, 1);
+      }
+    }
+
+    final rankedKeys = artistWeights.keys.toList()
+      ..sort((a, b) => artistWeights[b]!.compareTo(artistWeights[a]!));
+
+    // Pick top 3 artists + 1 random mid-tier artist for variety
+    final targetArtists = <String>[];
+    for (final k in rankedKeys.take(3)) {
+      targetArtists.add(artistDisplay[k]!);
+    }
+    if (rankedKeys.length > 3) {
+      final rest = rankedKeys.skip(3).take(8).toList();
+      final pick = rest[rng.nextInt(rest.length)];
+      targetArtists.add(artistDisplay[pick]!);
+    }
+
+    // Track whether the user likes slowed/remix styles
+    final seedText = seedTracks
+        .map((t) => t.title.toLowerCase())
+        .join(' ');
+    final userLikesEdits = seedText.contains('slowed') ||
+        seedText.contains('remix') ||
+        seedText.contains('speed up') ||
+        seedText.contains('sped up') ||
+        seedText.contains('nightcore');
+
+    final editNoiseRe = RegExp(
+      r'\b(slowed|reverb|nightcore|8d|speed\s*up|sped\s*up|karaoke|instrumental|cover|type\s*beat|ringtone)\b',
+      caseSensitive: false,
+    );
+
+    final futures = <Future<List<TrackItem>>>[];
+    // Discovery via YouTube Music & SoundCloud
+    final allSources = MusicSource.values.toSet();
+    for (final artist in targetArtists.take(4)) {
+      futures.add(
+        searchPlatforms(artist, allSources)
+            .then((res) => res.tracks)
+            .timeout(const Duration(seconds: 6), onTimeout: () => <TrackItem>[])
+            .catchError((_) => <TrackItem>[]),
+      );
+    }
+
+    final fetchedGroups = await Future.wait(futures);
+
+    final seedSignatures = <String>{};
+    final seedIds = <String>{};
+    for (final t in seedTracks) {
+      seedIds.add(t.id);
+      seedSignatures.add(_waveSignature(t));
+    }
+    if (anchorTrack != null) {
+      seedIds.add(anchorTrack.id);
+      seedSignatures.add(_waveSignature(anchorTrack));
+    }
+
+    final seenSig = <String>{};
+    final seenIds = <String>{};
+    final freshSimilar = <TrackItem>[];
+
+    for (final group in fetchedGroups) {
+      for (final t in group) {
+        if (t.durationSec > 0 && (t.durationSec < 50 || t.durationSec > 480)) {
+          continue;
+        }
+        if (!userLikesEdits && editNoiseRe.hasMatch(t.title)) {
+          continue;
+        }
+        final sig = _waveSignature(t);
+        if (seedIds.contains(t.id) || seedSignatures.contains(sig)) continue;
+        if (!seenIds.add(t.id) || !seenSig.add(sig)) continue;
+        freshSimilar.add(t);
+      }
+    }
+
+    freshSimilar.shuffle(rng);
+
+    final familiarPool = List<TrackItem>.from(seedTracks)..shuffle(rng);
+    final result = <TrackItem>[];
+    final finalIds = <String>{};
+
+    if (anchorTrack != null) {
+      result.add(anchorTrack);
+      finalIds.add(anchorTrack.id);
+    }
+
+    int freshIdx = 0;
+    int famIdx = 0;
+
+    // Interleave 3 fresh style-matched tracks with 1 familiar playlist track
+    while (result.length < limit &&
+        (freshIdx < freshSimilar.length || famIdx < familiarPool.length)) {
+      for (int k = 0; k < 3 && freshIdx < freshSimilar.length; k++) {
+        final t = freshSimilar[freshIdx++];
+        if (finalIds.add(t.id)) result.add(t);
+        if (result.length >= limit) break;
+      }
+      if (result.length >= limit) break;
+      if (famIdx < familiarPool.length) {
+        final t = familiarPool[famIdx++];
+        if (finalIds.add(t.id)) result.add(t);
+      }
+    }
+
+    return result;
+  }
+
+  static String _waveSignature(TrackItem t) {
+    final a = t.artist
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-zа-яё0-9]+'), '');
+    final title = t.title
+        .toLowerCase()
+        .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), '')
+        .replaceAll(RegExp(r'[^a-zа-яё0-9]+'), '');
+    return '$a::$title';
+  }
+
   void dispose() {
     _yt.close();
   }
+}
+
+class _ScoredTrack {
+  final TrackItem track;
+  final double score;
+  final int priorityRank;
+  final int indexInSource;
+
+  const _ScoredTrack({
+    required this.track,
+    required this.score,
+    required this.priorityRank,
+    required this.indexInSource,
+  });
 }
