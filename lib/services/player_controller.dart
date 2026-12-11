@@ -55,6 +55,7 @@ class PlayerController extends ChangeNotifier {
   final List<TrackItem> _queue = [];
   List<int> _playOrder = [];
   int _currentIndex = 0;
+  int _lastSkipDirection = 1; // +1 next, -1 previous
 
   bool _isPlaying = false;
   bool _isLoadingAudio = false;
@@ -153,14 +154,38 @@ class PlayerController extends ChangeNotifier {
           ? _queue[_currentIndex]
           : null;
 
+  int get lastSkipDirection => _lastSkipDirection;
+
   TrackItem? get nextTrack {
     if (_queue.isEmpty || _playOrder.isEmpty) return null;
     if (_repeatMode == 2) return currentTrack;
-    final pos = _playOrder.indexOf(_currentIndex);
-    final nextIdx = (pos == -1 || pos + 1 >= _playOrder.length)
-        ? _playOrder.first
-        : _playOrder[pos + 1];
-    return _queue[nextIdx];
+    int pos = _playOrder.indexOf(_currentIndex);
+    for (int step = 0; step < _playOrder.length; step++) {
+      pos = (pos == -1 || pos + 1 >= _playOrder.length) ? 0 : pos + 1;
+      final candidateIdx = _playOrder[pos];
+      if (!_libraryService.isHidden(_queue[candidateIdx])) {
+        return _queue[candidateIdx];
+      }
+    }
+    return null;
+  }
+
+  /// Upcoming tracks in actual playback order (respecting shuffle and hidden tracks).
+  List<TrackItem> getUpcomingTracks({int limit = 5}) {
+    if (_queue.isEmpty || _playOrder.isEmpty || limit <= 0) return const [];
+    final result = <TrackItem>[];
+    final currentPos = _playOrder.indexOf(_currentIndex);
+    final startPos = currentPos == -1 ? 0 : currentPos + 1;
+    final total = _playOrder.length;
+    for (int step = 0; step < total && result.length < limit; step++) {
+      final idx = _playOrder[(startPos + step) % total];
+      if (idx == _currentIndex) continue;
+      final candidate = _queue[idx];
+      if (!_libraryService.isHidden(candidate)) {
+        result.add(candidate);
+      }
+    }
+    return result;
   }
 
   bool get isPlaying => _isPlaying;
@@ -574,11 +599,21 @@ class PlayerController extends ChangeNotifier {
     if (_queue.isEmpty) {
       _queue.add(track);
       _currentIndex = 0;
+      _rebuildPlayOrder();
     } else {
       final insertIdx = (_currentIndex + 1).clamp(0, _queue.length);
       _queue.insert(insertIdx, track);
+      if (_isShuffle && _playOrder.isNotEmpty) {
+        _playOrder = _playOrder
+            .map((i) => i >= insertIdx ? i + 1 : i)
+            .toList();
+        final curPos = _playOrder.indexOf(_currentIndex);
+        final orderInsert = curPos == -1 ? 0 : curPos + 1;
+        _playOrder.insert(orderInsert, insertIdx);
+      } else {
+        _rebuildPlayOrder();
+      }
     }
-    _rebuildPlayOrder();
     _safeNotify();
   }
 
@@ -598,6 +633,7 @@ class PlayerController extends ChangeNotifier {
         _isLikedContext = false;
       }
 
+      bool shouldRebuildOrder = true;
       if (fromList != null && fromList.isNotEmpty) {
         _queue
           ..clear()
@@ -614,13 +650,20 @@ class PlayerController extends ChangeNotifier {
         final existingIdx = _queue.indexWhere((t) => t.id == track.id);
         if (existingIdx != -1) {
           _currentIndex = existingIdx;
+          if (_playOrder.length == _queue.length &&
+              _playOrder.contains(existingIdx)) {
+            shouldRebuildOrder = false;
+          }
         } else {
           _queue.insert(0, track);
           _currentIndex = 0;
         }
       }
 
-      _rebuildPlayOrder();
+      _lastSkipDirection = 1;
+      if (shouldRebuildOrder) {
+        _rebuildPlayOrder();
+      }
       await _startPlaybackForCurrent();
     } catch (e) {
       debugPrint('playTrack error (${track.title}): $e');
@@ -1127,6 +1170,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> playNext() async {
     if (_queue.isEmpty || _playOrder.isEmpty || _disposed) return;
+    _lastSkipDirection = 1;
     int pos = _playOrder.indexOf(_currentIndex);
     for (int step = 0; step < _playOrder.length; step++) {
       pos = (pos == -1 || pos + 1 >= _playOrder.length) ? 0 : pos + 1;
@@ -1146,6 +1190,7 @@ class PlayerController extends ChangeNotifier {
       await _safeSeekPlayer(Duration.zero);
       return;
     }
+    _lastSkipDirection = -1;
     int pos = _playOrder.indexOf(_currentIndex);
     for (int step = 0; step < _playOrder.length; step++) {
       pos = pos <= 0 ? _playOrder.length - 1 : pos - 1;
@@ -1247,7 +1292,7 @@ class PlayerController extends ChangeNotifier {
   void toggleShuffle() {
     _isShuffle = !_isShuffle;
     _rebuildPlayOrder();
-    notifyListeners();
+    _safeNotify();
   }
 
   void cycleRepeat() {

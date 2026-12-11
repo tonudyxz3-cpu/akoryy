@@ -289,7 +289,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
             physics: const BouncingScrollPhysics(
               parent: AlwaysScrollableScrollPhysics(),
             ),
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 36),
+            padding: EdgeInsets.fromLTRB(
+              DesktopLayout.horizontalPadding(context),
+              12,
+              DesktopLayout.horizontalPadding(context),
+              36,
+            ),
             children: [
               // 1. Banner + Avatar + Role Badge + Artist Tag + UID
               Container(

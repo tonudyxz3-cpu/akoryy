@@ -180,6 +180,59 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     return '${s}x';
   }
 
+  Widget _buildTrackFlipSwitcher({
+    required String trackKey,
+    required Widget child,
+    double slideFraction = 0.22,
+    bool scale = false,
+    AlignmentGeometry alignment = Alignment.center,
+  }) {
+    final dir = widget.player.lastSkipDirection.toDouble();
+    final targetKey = ValueKey<String>(trackKey);
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 300),
+      reverseDuration: const Duration(milliseconds: 220),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        alignment: alignment,
+        clipBehavior: Clip.none,
+        children: [
+          ...previousChildren,
+          ?currentChild,
+        ],
+      ),
+      transitionBuilder: (widgetChild, animation) {
+        final isIncoming = widgetChild.key == targetKey;
+        final offsetTween = Tween<Offset>(
+          begin: Offset(
+            isIncoming ? dir * slideFraction : -dir * slideFraction,
+            0,
+          ),
+          end: Offset.zero,
+        );
+        Widget animated = SlideTransition(
+          position: offsetTween.animate(animation),
+          child: FadeTransition(
+            opacity: animation,
+            child: widgetChild,
+          ),
+        );
+        if (scale) {
+          animated = ScaleTransition(
+            scale: Tween<double>(begin: 0.94, end: 1.0).animate(animation),
+            child: animated,
+          );
+        }
+        return animated;
+      },
+      child: KeyedSubtree(
+        key: targetKey,
+        child: child,
+      ),
+    );
+  }
+
   void _openSpeedSheet(BuildContext context, Color accent) {
     showModalBottomSheet<void>(
       context: context,
@@ -609,7 +662,24 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                 children: [
                   // 1. RepaintBoundary-cached Player Background
                   RepaintBoundary(
-                    child: _buildBackground(cfg, track, pal),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 420),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      layoutBuilder: (currentChild, previousChildren) => Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ...previousChildren,
+                          ?currentChild,
+                        ],
+                      ),
+                      child: KeyedSubtree(
+                        key: ValueKey(
+                          'bg_${track.id}_${cfg.playerBgStyle.name}_${cfg.coverInCover}',
+                        ),
+                        child: _buildBackground(cfg, track, pal),
+                      ),
+                    ),
                   ),
 
                   // 2. Foreground Player Content (Mobile / Narrow)
@@ -817,77 +887,89 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                                   return GestureDetector(
                                     onDoubleTap: () =>
                                         _onArtworkDoubleTap(track),
-                                    child: AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 260),
-                                      curve: Curves.easeOutCubic,
-                                      width: artSize,
-                                      height: artSize,
-                                      decoration: BoxDecoration(
-                                        borderRadius:
-                                            BorderRadius.circular(artRadius),
-                                        boxShadow: [
-                                          BoxShadow(
-                                            color: cfg.coverInCover
-                                                ? const Color(0xAA000000)
-                                                : (cfg.dynamicCoverTheme
-                                                    ? pal.accent.withValues(
-                                                        alpha: 0.24)
-                                                    : const Color(0x66000000)),
-                                            blurRadius: cfg.coverInCover
-                                                ? 44
-                                                : (isLarge ? 40 : 28),
-                                            spreadRadius:
-                                                cfg.coverInCover ? 4 : 0,
-                                            offset: const Offset(0, 14),
-                                          ),
-                                        ],
-                                      ),
-                                      child: Stack(
-                                        alignment: Alignment.center,
-                                        children: [
-                                          artworkBody,
-                                          IgnorePointer(
-                                            child: AnimatedBuilder(
-                                              animation: _heartCtrl,
-                                              builder: (context, _) {
-                                                if (_heartCtrl.isDismissed ||
-                                                    _heartOpacity.value <=
-                                                        0.01) {
-                                                  return const SizedBox
-                                                      .shrink();
-                                                }
-                                                return Opacity(
-                                                  opacity: _heartOpacity.value,
-                                                  child: Transform.scale(
-                                                    scale: _heartScale.value,
-                                                    child: Icon(
-                                                      _lastHeartWasLike
-                                                          ? Icons
-                                                              .favorite_rounded
-                                                          : Icons
-                                                              .heart_broken_rounded,
-                                                      size: 92,
-                                                      color: _lastHeartWasLike
-                                                          ? const Color(
-                                                              0xFFFF4D6D)
-                                                          : Colors.white
-                                                              .withValues(
-                                                                  alpha: 0.9),
-                                                      shadows: const [
-                                                        Shadow(
-                                                          color:
-                                                              Color(0xAA000000),
-                                                          blurRadius: 26,
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                );
-                                              },
+                                    onHorizontalDragEnd: (details) {
+                                      final vx = details.primaryVelocity ?? 0;
+                                      if (vx < -220) {
+                                        widget.player.playNext();
+                                      } else if (vx > 220) {
+                                        widget.player.playPrevious();
+                                      }
+                                    },
+                                    child: _buildTrackFlipSwitcher(
+                                      trackKey: 'mob_art_${track.id}',
+                                      scale: true,
+                                      child: AnimatedContainer(
+                                        duration:
+                                            const Duration(milliseconds: 260),
+                                        curve: Curves.easeOutCubic,
+                                        width: artSize,
+                                        height: artSize,
+                                        decoration: BoxDecoration(
+                                          borderRadius:
+                                              BorderRadius.circular(artRadius),
+                                          boxShadow: [
+                                            BoxShadow(
+                                              color: cfg.coverInCover
+                                                  ? const Color(0xAA000000)
+                                                  : (cfg.dynamicCoverTheme
+                                                      ? pal.accent.withValues(
+                                                          alpha: 0.24)
+                                                      : const Color(0x66000000)),
+                                              blurRadius: cfg.coverInCover
+                                                  ? 44
+                                                  : (isLarge ? 40 : 28),
+                                              spreadRadius:
+                                                  cfg.coverInCover ? 4 : 0,
+                                              offset: const Offset(0, 14),
                                             ),
-                                          ),
-                                        ],
+                                          ],
+                                        ),
+                                        child: Stack(
+                                          alignment: Alignment.center,
+                                          children: [
+                                            artworkBody,
+                                            IgnorePointer(
+                                              child: AnimatedBuilder(
+                                                animation: _heartCtrl,
+                                                builder: (context, _) {
+                                                  if (_heartCtrl.isDismissed ||
+                                                      _heartOpacity.value <=
+                                                          0.01) {
+                                                    return const SizedBox
+                                                        .shrink();
+                                                  }
+                                                  return Opacity(
+                                                    opacity: _heartOpacity.value,
+                                                    child: Transform.scale(
+                                                      scale: _heartScale.value,
+                                                      child: Icon(
+                                                        _lastHeartWasLike
+                                                            ? Icons
+                                                                .favorite_rounded
+                                                            : Icons
+                                                                .heart_broken_rounded,
+                                                        size: 92,
+                                                        color: _lastHeartWasLike
+                                                            ? const Color(
+                                                                0xFFFF4D6D)
+                                                            : Colors.white
+                                                                .withValues(
+                                                                    alpha: 0.9),
+                                                        shadows: const [
+                                                          Shadow(
+                                                            color:
+                                                                Color(0xAA000000),
+                                                            blurRadius: 26,
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   );
@@ -899,72 +981,87 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                           SizedBox(height: isLarge ? 16 : 10),
 
                           // 4. Track Title & Artist
-                          Align(
+                          _buildTrackFlipSwitcher(
+                            trackKey: 'mob_meta_${track.id}',
+                            slideFraction: 0.10,
                             alignment: cfg.playerTitleCentered
                                 ? Alignment.center
                                 : Alignment.centerLeft,
-                            child: Text(
-                              track.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: cfg.playerTitleCentered
-                                  ? TextAlign.center
-                                  : TextAlign.left,
-                              style: TextStyle(
-                                fontSize: isLarge ? 26 : 21,
-                                fontWeight:
-                                    isLarge ? FontWeight.w800 : FontWeight.w700,
-                                color: Colors.white,
-                                letterSpacing: isLarge ? -0.5 : -0.3,
-                              ),
-                            ),
-                          ),
-                          SizedBox(height: isLarge ? 8 : 5),
-                          Align(
-                            alignment: cfg.playerTitleCentered
-                                ? Alignment.center
-                                : Alignment.centerLeft,
-                            child: GestureDetector(
-                              onTap: () {
-                                Navigator.of(context).push(
-                                  MaterialPageRoute(
-                                    builder: (_) => ArtistScreen(
-                                      artistName: track.artist,
-                                      artistId: track.artistId,
-                                      musicService: widget.player.musicService,
-                                      library: widget.library,
-                                      player: widget.player,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Align(
+                                  alignment: cfg.playerTitleCentered
+                                      ? Alignment.center
+                                      : Alignment.centerLeft,
+                                  child: Text(
+                                    track.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: cfg.playerTitleCentered
+                                        ? TextAlign.center
+                                        : TextAlign.left,
+                                    style: TextStyle(
+                                      fontSize: isLarge ? 26 : 21,
+                                      fontWeight: isLarge
+                                          ? FontWeight.w800
+                                          : FontWeight.w700,
+                                      color: Colors.white,
+                                      letterSpacing: isLarge ? -0.5 : -0.3,
                                     ),
                                   ),
-                                );
-                              },
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (track.artworkUrl != null &&
-                                      track.artworkUrl!.isNotEmpty) ...[
-                                    CircleAvatar(
-                                      radius: isLarge ? 11 : 9,
-                                      backgroundImage:
-                                          NetworkImage(track.artworkUrl!),
-                                      backgroundColor: const Color(0x33FFFFFF),
-                                    ),
-                                    const SizedBox(width: 7),
-                                  ],
-                                  Flexible(
-                                    child: Text(
-                                      track.artist,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: isLarge ? 16.5 : 14.5,
-                                        color: const Color(0xD8FFFFFF),
-                                        fontWeight: FontWeight.w500,
-                                      ),
+                                ),
+                                SizedBox(height: isLarge ? 8 : 5),
+                                Align(
+                                  alignment: cfg.playerTitleCentered
+                                      ? Alignment.center
+                                      : Alignment.centerLeft,
+                                  child: GestureDetector(
+                                    onTap: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => ArtistScreen(
+                                            artistName: track.artist,
+                                            artistId: track.artistId,
+                                            musicService:
+                                                widget.player.musicService,
+                                            library: widget.library,
+                                            player: widget.player,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (track.artworkUrl != null &&
+                                            track.artworkUrl!.isNotEmpty) ...[
+                                          CircleAvatar(
+                                            radius: isLarge ? 11 : 9,
+                                            backgroundImage: NetworkImage(
+                                                track.artworkUrl!),
+                                            backgroundColor:
+                                                const Color(0x33FFFFFF),
+                                          ),
+                                          const SizedBox(width: 7),
+                                        ],
+                                        Flexible(
+                                          child: Text(
+                                            track.artist,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: isLarge ? 16.5 : 14.5,
+                                              color: const Color(0xD8FFFFFF),
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                           ),
 
@@ -1301,23 +1398,33 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
     required double speed,
     required bool speedModified,
   }) {
-    final queue = widget.player.queue;
-    final currentIdx = queue.indexWhere((t) => t.id == track.id);
-    final upNext = <TrackItem>[];
-    if (queue.isNotEmpty) {
-      final start = currentIdx >= 0 ? currentIdx + 1 : 0;
-      for (int i = 0; i < queue.length && upNext.length < 5; i++) {
-        final item = queue[(start + i) % queue.length];
-        if (item.id != track.id) upNext.add(item);
-      }
-    }
+    final upNext = widget.player.getUpcomingTracks(limit: 5);
 
     return Scaffold(
       backgroundColor: const Color(0xFF0A0A0D),
       body: Stack(
         fit: StackFit.expand,
         children: [
-          RepaintBoundary(child: _buildBackground(cfg, track, pal)),
+          RepaintBoundary(
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 420),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              layoutBuilder: (currentChild, previousChildren) => Stack(
+                fit: StackFit.expand,
+                children: [
+                  ...previousChildren,
+                  ?currentChild,
+                ],
+              ),
+              child: KeyedSubtree(
+                key: ValueKey(
+                  'desk_bg_${track.id}_${cfg.playerBgStyle.name}_${cfg.coverInCover}',
+                ),
+                child: _buildBackground(cfg, track, pal),
+              ),
+            ),
+          ),
           SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(36, 18, 36, 28),
@@ -1528,60 +1635,65 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                                     return GestureDetector(
                                       onDoubleTap: () =>
                                           _onArtworkDoubleTap(track),
-                                      child: Container(
-                                        width: side,
-                                        height: side,
-                                        decoration: BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(radius),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: cfg.dynamicCoverTheme
-                                                  ? pal.accent
-                                                      .withValues(alpha: 0.28)
-                                                  : const Color(0x99000000),
-                                              blurRadius: 48,
-                                              offset: const Offset(0, 20),
-                                            ),
-                                          ],
-                                        ),
-                                        child: Stack(
-                                          alignment: Alignment.center,
-                                          children: [
-                                            art,
-                                            IgnorePointer(
-                                              child: AnimatedBuilder(
-                                                animation: _heartCtrl,
-                                                builder: (context, _) {
-                                                  if (_heartCtrl.isDismissed ||
-                                                      _heartOpacity.value <=
-                                                          0.01) {
-                                                    return const SizedBox
-                                                        .shrink();
-                                                  }
-                                                  return Opacity(
-                                                    opacity:
-                                                        _heartOpacity.value,
-                                                    child: Transform.scale(
-                                                      scale: _heartScale.value,
-                                                      child: Icon(
-                                                        _lastHeartWasLike
-                                                            ? Icons
-                                                                .favorite_rounded
-                                                            : Icons
-                                                                .heart_broken_rounded,
-                                                        size: 110,
-                                                        color: _lastHeartWasLike
-                                                            ? const Color(
-                                                                0xFFFF4D6D)
-                                                            : Colors.white,
-                                                      ),
-                                                    ),
-                                                  );
-                                                },
+                                      child: _buildTrackFlipSwitcher(
+                                        trackKey: 'desk_art_${track.id}',
+                                        scale: true,
+                                        child: Container(
+                                          width: side,
+                                          height: side,
+                                          decoration: BoxDecoration(
+                                            borderRadius:
+                                                BorderRadius.circular(radius),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: cfg.dynamicCoverTheme
+                                                    ? pal.accent
+                                                        .withValues(alpha: 0.28)
+                                                    : const Color(0x99000000),
+                                                blurRadius: 48,
+                                                offset: const Offset(0, 20),
                                               ),
-                                            ),
-                                          ],
+                                            ],
+                                          ),
+                                          child: Stack(
+                                            alignment: Alignment.center,
+                                            children: [
+                                              art,
+                                              IgnorePointer(
+                                                child: AnimatedBuilder(
+                                                  animation: _heartCtrl,
+                                                  builder: (context, _) {
+                                                    if (_heartCtrl.isDismissed ||
+                                                        _heartOpacity.value <=
+                                                            0.01) {
+                                                      return const SizedBox
+                                                          .shrink();
+                                                    }
+                                                    return Opacity(
+                                                      opacity:
+                                                          _heartOpacity.value,
+                                                      child: Transform.scale(
+                                                        scale:
+                                                            _heartScale.value,
+                                                        child: Icon(
+                                                          _lastHeartWasLike
+                                                              ? Icons
+                                                                  .favorite_rounded
+                                                              : Icons
+                                                                  .heart_broken_rounded,
+                                                          size: 110,
+                                                          color: _lastHeartWasLike
+                                                              ? const Color(
+                                                                  0xFFFF4D6D)
+                                                              : Colors.white,
+                                                        ),
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
                                       ),
                                     );
@@ -1599,62 +1711,78 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    track.title,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 34,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
-                                      letterSpacing: -0.7,
-                                      height: 1.15,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 10),
-                                  MouseRegion(
-                                    cursor: SystemMouseCursors.click,
-                                    child: GestureDetector(
-                                      onTap: () {
-                                        Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                            builder: (_) => ArtistScreen(
-                                              artistName: track.artist,
-                                              artistId: track.artistId,
-                                              musicService:
-                                                  widget.player.musicService,
-                                              library: widget.library,
-                                              player: widget.player,
+                                  _buildTrackFlipSwitcher(
+                                    trackKey: 'desk_meta_${track.id}',
+                                    slideFraction: 0.08,
+                                    alignment: Alignment.centerLeft,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          track.title,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 34,
+                                            fontWeight: FontWeight.w800,
+                                            color: Colors.white,
+                                            letterSpacing: -0.7,
+                                            height: 1.15,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 10),
+                                        MouseRegion(
+                                          cursor: SystemMouseCursors.click,
+                                          child: GestureDetector(
+                                            onTap: () {
+                                              Navigator.of(context).push(
+                                                MaterialPageRoute(
+                                                  builder: (_) => ArtistScreen(
+                                                    artistName: track.artist,
+                                                    artistId: track.artistId,
+                                                    musicService: widget
+                                                        .player.musicService,
+                                                    library: widget.library,
+                                                    player: widget.player,
+                                                  ),
+                                                ),
+                                              );
+                                            },
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (track.artworkUrl != null &&
+                                                    track.artworkUrl!
+                                                        .isNotEmpty) ...[
+                                                  CircleAvatar(
+                                                    radius: 13,
+                                                    backgroundImage:
+                                                        NetworkImage(
+                                                            track.artworkUrl!),
+                                                  ),
+                                                  const SizedBox(width: 10),
+                                                ],
+                                                Flexible(
+                                                  child: Text(
+                                                    track.artist,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      fontSize: 19,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                      color: Color(0xDDFFFFFF),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ),
-                                        );
-                                      },
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          if (track.artworkUrl != null &&
-                                              track.artworkUrl!.isNotEmpty) ...[
-                                            CircleAvatar(
-                                              radius: 13,
-                                              backgroundImage: NetworkImage(
-                                                  track.artworkUrl!),
-                                            ),
-                                            const SizedBox(width: 10),
-                                          ],
-                                          Flexible(
-                                            child: Text(
-                                              track.artist,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                fontSize: 19,
-                                                fontWeight: FontWeight.w500,
-                                                color: Color(0xDDFFFFFF),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                        ),
+                                      ],
                                     ),
                                   ),
 
@@ -1931,86 +2059,135 @@ class _FullPlayerScreenState extends State<FullPlayerScreen>
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: [
-                                              Text(
-                                                S.t('Далее в очереди',
-                                                    'Up Next'),
-                                                style: const TextStyle(
-                                                  fontSize: 12.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: Color(0xAAFFFFFF),
-                                                ),
-                                              ),
-                                              const SizedBox(height: 10),
-                                              ...upNext.map((t) {
-                                                return InkWell(
-                                                  onTap: () => widget.player
-                                                      .playTrack(t),
-                                                  borderRadius:
-                                                      BorderRadius.circular(10),
-                                                  child: Padding(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(vertical: 6),
-                                                    child: Row(
-                                                      children: [
-                                                        TrackArtwork(
-                                                          track: t,
-                                                          size: 38,
-                                                          borderRadius: 8,
-                                                        ),
-                                                        const SizedBox(
-                                                            width: 12),
-                                                        Expanded(
-                                                          child: Column(
-                                                            crossAxisAlignment:
-                                                                CrossAxisAlignment
-                                                                    .start,
-                                                            children: [
-                                                              Text(
-                                                                t.title,
-                                                                maxLines: 1,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style:
-                                                                    const TextStyle(
-                                                                  fontSize: 13.5,
-                                                                  fontWeight:
-                                                                      FontWeight
-                                                                          .w600,
-                                                                  color: Colors
-                                                                      .white,
-                                                                ),
-                                                              ),
-                                                              Text(
-                                                                t.artist,
-                                                                maxLines: 1,
-                                                                overflow:
-                                                                    TextOverflow
-                                                                        .ellipsis,
-                                                                style:
-                                                                    const TextStyle(
-                                                                  fontSize: 12,
-                                                                  color: Color(
-                                                                      0xAAFFFFFF),
-                                                                ),
-                                                              ),
-                                                            ],
-                                                          ),
-                                                        ),
-                                                        Text(
-                                                          t.duration,
-                                                          style:
-                                                              const TextStyle(
-                                                            fontSize: 12,
-                                                            color: Color(
-                                                                0x99FFFFFF),
-                                                          ),
-                                                        ),
-                                                      ],
+                                              Row(
+                                                children: [
+                                                  Text(
+                                                    S.t('Далее в очереди',
+                                                        'Up Next'),
+                                                    style: const TextStyle(
+                                                      fontSize: 12.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: Color(0xAAFFFFFF),
                                                     ),
                                                   ),
-                                                );
-                                              }),
+                                                  if (widget
+                                                      .player.isShuffle) ...[
+                                                    const SizedBox(width: 6),
+                                                    Icon(
+                                                      Icons.shuffle_rounded,
+                                                      size: 13,
+                                                      color: playerAccent,
+                                                    ),
+                                                  ],
+                                                ],
+                                              ),
+                                              const SizedBox(height: 10),
+                                              AnimatedSwitcher(
+                                                duration: const Duration(
+                                                    milliseconds: 240),
+                                                switchInCurve:
+                                                    Curves.easeOutCubic,
+                                                switchOutCurve:
+                                                    Curves.easeInCubic,
+                                                transitionBuilder:
+                                                    (child, anim) =>
+                                                        FadeTransition(
+                                                  opacity: anim,
+                                                  child: SlideTransition(
+                                                    position: Tween<Offset>(
+                                                      begin: const Offset(
+                                                          0, 0.05),
+                                                      end: Offset.zero,
+                                                    ).animate(anim),
+                                                    child: child,
+                                                  ),
+                                                ),
+                                                child: Column(
+                                                  key: ValueKey(
+                                                    upNext
+                                                        .map((t) => t.id)
+                                                        .join('|'),
+                                                  ),
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: upNext.map((t) {
+                                                    return InkWell(
+                                                      onTap: () => widget.player
+                                                          .playTrack(t),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              10),
+                                                      child: Padding(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                                vertical: 6),
+                                                        child: Row(
+                                                          children: [
+                                                            TrackArtwork(
+                                                              track: t,
+                                                              size: 38,
+                                                              borderRadius: 8,
+                                                            ),
+                                                            const SizedBox(
+                                                                width: 12),
+                                                            Expanded(
+                                                              child: Column(
+                                                                crossAxisAlignment:
+                                                                    CrossAxisAlignment
+                                                                        .start,
+                                                                children: [
+                                                                  Text(
+                                                                    t.title,
+                                                                    maxLines: 1,
+                                                                    overflow:
+                                                                        TextOverflow
+                                                                            .ellipsis,
+                                                                    style:
+                                                                        const TextStyle(
+                                                                      fontSize:
+                                                                          13.5,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w600,
+                                                                      color: Colors
+                                                                          .white,
+                                                                    ),
+                                                                  ),
+                                                                  Text(
+                                                                    t.artist,
+                                                                    maxLines: 1,
+                                                                    overflow:
+                                                                        TextOverflow
+                                                                            .ellipsis,
+                                                                    style:
+                                                                        const TextStyle(
+                                                                      fontSize:
+                                                                          12,
+                                                                      color: Color(
+                                                                          0xAAFFFFFF),
+                                                                    ),
+                                                                  ),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                            Text(
+                                                              t.duration,
+                                                              style:
+                                                                  const TextStyle(
+                                                                fontSize: 12,
+                                                                color: Color(
+                                                                    0x99FFFFFF),
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    );
+                                                  }).toList(),
+                                                ),
+                                              ),
                                             ],
                                           ),
                                         ),

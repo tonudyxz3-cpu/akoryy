@@ -639,9 +639,11 @@ class _DesktopSidebar extends StatelessWidget {
     ];
 
     final screenW = MediaQuery.sizeOf(context).width;
-    final sidebarWidth = screenW >= 1600
-        ? 256.0
-        : (screenW >= 1280 ? 232.0 : 204.0);
+    final sidebarWidth = screenW >= 2400
+        ? 280.0
+        : (screenW >= 1800
+            ? 256.0
+            : (screenW >= 1280 ? 232.0 : 204.0));
 
     return Container(
       width: sidebarWidth,

@@ -1,18 +1,22 @@
 import 'package:flutter/material.dart';
 
-/// Breakpoints and layout helpers for desktop / PC resolutions
-/// (1280×720, 1366×768, 1440×900, 1920×1080, 2560×1440, 3840×2160).
+/// Fluid breakpoints and layout helpers for mobile, laptop, Full HD (1920×1080),
+/// QHD (2560×1440), Ultrawide (3440×1440), and 4K (3840×2160) monitors.
 class DesktopLayout {
   DesktopLayout._();
 
-  static const double desktopBreakpoint = 900;
+  static const double desktopBreakpoint = 840;
   static const double wideDesktopBreakpoint = 1440;
+  static const double ultraWideBreakpoint = 2200;
 
-  /// Max width for settings, forms, auth, equalizer, quests, profile.
-  static const double compactMaxWidth = 820;
+  /// Base width for settings, profile, quests, equalizer, rooms, admin.
+  /// [ResponsiveCenter] scales this fluidly to match the monitor width without
+  /// leaving huge empty black side margins on 1920×1080 / 2K / Ultrawide displays.
+  static const double compactMaxWidth = 1600;
 
   /// Max width for browse / media screens (Home, Library, Search, Artist, Playlist).
-  static const double contentMaxWidth = 1360;
+  /// Fills 100% of 1280p / 1366p / 1440p / 1920p screens and softly caps on 4K/Ultrawide.
+  static const double contentMaxWidth = 2400;
 
   static bool isDesktop(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= desktopBreakpoint;
@@ -20,19 +24,53 @@ class DesktopLayout {
   static bool isWideDesktop(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= wideDesktopBreakpoint;
 
-  /// Horizontal page padding scaled smoothly for mobile vs laptop vs 1080p/2K/4K.
+  /// Horizontal page padding scaled smoothly across monitor resolutions.
   static double horizontalPadding(BuildContext context) {
     final w = MediaQuery.sizeOf(context).width;
-    if (w >= 1600) return 32;
-    if (w >= 1200) return 24;
-    if (w >= 900) return 20;
+    if (w >= 2400) return 56;
+    if (w >= 1800) return 40;
+    if (w >= 1400) return 32;
+    if (w >= 1000) return 24;
     return 16;
+  }
+
+  /// Adaptive sidebar width across desktop monitor resolutions.
+  static double sidebarWidth(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    if (w >= 2400) return 280;
+    if (w >= 1800) return 256;
+    if (w >= 1280) return 232;
+    return 204;
+  }
+
+  /// Computes a fluid content max width for the current available container width.
+  static double resolveMaxWidth(double availableWidth, double requestedMaxWidth) {
+    // Narrow form screens (auth login/register/verify) keep their exact cap.
+    if (requestedMaxWidth <= 600) {
+      return requestedMaxWidth;
+    }
+
+    // Browse / media screens: fill full monitor width up to 2400px.
+    if (requestedMaxWidth >= contentMaxWidth) {
+      return availableWidth <= contentMaxWidth
+          ? availableWidth
+          : contentMaxWidth;
+    }
+
+    // Profile / Settings / Customization / Admin screens:
+    // Fill 100% on smaller laptops, ~94% on 1440p/1920p, and softly cap on 2K/Ultrawide/4K.
+    if (availableWidth <= 1280) {
+      return availableWidth;
+    }
+    if (availableWidth <= 2000) {
+      return (availableWidth * 0.94).clamp(1200.0, 1840.0);
+    }
+    return 1960.0;
   }
 }
 
-/// Centers its [child] on desktop/wide screens within [maxWidth] while leaving
-/// mobile screens full-width. Works seamlessly around ListView, Column, or
-/// CustomScrollView.
+/// Adapts its [child] smoothly to any horizontal monitor resolution using
+/// [LayoutBuilder] so it works both full-screen and beside the desktop sidebar.
 class ResponsiveCenter extends StatelessWidget {
   final Widget child;
   final double maxWidth;
@@ -47,20 +85,27 @@ class ResponsiveCenter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final w = MediaQuery.sizeOf(context).width;
-    if (w < DesktopLayout.desktopBreakpoint) {
-      return child;
-    }
-    Widget inner = ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: maxWidth),
-      child: child,
-    );
-    if (desktopPadding != null) {
-      inner = Padding(padding: desktopPadding!, child: inner);
-    }
-    return Align(
-      alignment: Alignment.topCenter,
-      child: inner,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final avail = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        if (avail < DesktopLayout.desktopBreakpoint) {
+          return child;
+        }
+        final resolvedMax = DesktopLayout.resolveMaxWidth(avail, maxWidth);
+        Widget inner = ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: resolvedMax),
+          child: child,
+        );
+        if (desktopPadding != null) {
+          inner = Padding(padding: desktopPadding!, child: inner);
+        }
+        return Align(
+          alignment: Alignment.topCenter,
+          child: inner,
+        );
+      },
     );
   }
 }

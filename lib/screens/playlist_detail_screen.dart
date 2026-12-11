@@ -634,9 +634,9 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
               child: ListView(
                 physics: const BouncingScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(
-                  isDesktop ? 32 : 16,
+                  DesktopLayout.horizontalPadding(context),
                   isDesktop ? 18 : 12,
-                  isDesktop ? 32 : 16,
+                  DesktopLayout.horizontalPadding(context),
                   28,
                 ),
                 children: [
