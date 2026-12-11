@@ -64,6 +64,8 @@ class PlayerController extends ChangeNotifier {
   double _playbackSpeed = 1.0;
   double _volume = 1.0;
   double _volumeBeforeMute = 1.0;
+  Timer? _volumeSaveTimer;
+  bool _isSavingSettings = false;
 
   static const List<double> speedPresets = [
     0.5,
@@ -131,14 +133,37 @@ class PlayerController extends ChangeNotifier {
     // on the Android main thread, causing an instant native crash on many
     // Android 12-16 devices / Bluetooth audio routes when any track starts.
     _audioPlayer = AudioPlayer();
-    _playbackSpeed = AppSettingsService.instance.playbackSpeed.clamp(0.5, 2.0);
-    _volume = AppSettingsService.instance.volume.clamp(0.0, 1.0);
-    if (_volume > 0.01) {
-      _volumeBeforeMute = _volume;
-    }
-    unawaited(_audioPlayer.setVolume(_volume).catchError((_) {}));
+    _syncFromAppSettings(notify: false);
+    AppSettingsService.instance.addListener(_onAppSettingsChanged);
     _roomService?.onRemoteRoomState = _applyRemoteRoomState;
     _initListeners();
+  }
+
+  void _onAppSettingsChanged() {
+    if (_disposed || _isSavingSettings) return;
+    _syncFromAppSettings(notify: true);
+  }
+
+  void _syncFromAppSettings({required bool notify}) {
+    final savedSpeed = AppSettingsService.instance.playbackSpeed.clamp(0.5, 2.0);
+    final savedVolume = AppSettingsService.instance.volume.clamp(0.0, 1.0);
+    bool changed = false;
+    if ((_playbackSpeed - savedSpeed).abs() > 0.001) {
+      _playbackSpeed = savedSpeed;
+      unawaited(_audioPlayer.setSpeed(_playbackSpeed).catchError((_) {}));
+      changed = true;
+    }
+    if ((_volume - savedVolume).abs() > 0.001 || !notify) {
+      _volume = savedVolume;
+      if (_volume > 0.01) {
+        _volumeBeforeMute = _volume;
+      }
+      unawaited(_audioPlayer.setVolume(_volume).catchError((_) {}));
+      changed = true;
+    }
+    if (notify && changed) {
+      _safeNotify();
+    }
   }
 
   void _safeNotify() {
@@ -196,6 +221,17 @@ class PlayerController extends ChangeNotifier {
   double get volume => _volume;
   bool get isMuted => _volume <= 0.001;
 
+  Future<void> _persistVolume(double value) async {
+    _isSavingSettings = true;
+    try {
+      await AppSettingsService.instance.update(() {
+        AppSettingsService.instance.volume = value;
+      });
+    } finally {
+      _isSavingSettings = false;
+    }
+  }
+
   Future<void> setVolume(double value, {bool persist = true}) async {
     final clamped = (value.clamp(0.0, 1.0) * 100).round() / 100.0;
     _volume = clamped;
@@ -208,12 +244,15 @@ class PlayerController extends ChangeNotifier {
     } catch (e) {
       debugPrint('Set volume error: $e');
     }
+    _volumeSaveTimer?.cancel();
     if (persist) {
-      unawaited(
-        AppSettingsService.instance.update(() {
-          AppSettingsService.instance.volume = clamped;
-        }),
-      );
+      unawaited(_persistVolume(clamped));
+    } else {
+      _volumeSaveTimer = Timer(const Duration(milliseconds: 250), () {
+        if (!_disposed) {
+          unawaited(_persistVolume(_volume));
+        }
+      });
     }
   }
 
@@ -237,10 +276,11 @@ class PlayerController extends ChangeNotifier {
       debugPrint('AudioPlayer.setSpeed error: $e');
     }
     _syncNotificationState();
+    _isSavingSettings = true;
     unawaited(
       AppSettingsService.instance.update(() {
         AppSettingsService.instance.playbackSpeed = clamped;
-      }),
+      }).whenComplete(() => _isSavingSettings = false),
     );
   }
 
@@ -1472,6 +1512,11 @@ class PlayerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    AppSettingsService.instance.removeListener(_onAppSettingsChanged);
+    if (_volumeSaveTimer?.isActive ?? false) {
+      _volumeSaveTimer?.cancel();
+      unawaited(_persistVolume(_volume));
+    }
     _antiBlurConfirmTimer?.cancel();
     _listenTimer?.cancel();
     _flushListenSession(force: true);

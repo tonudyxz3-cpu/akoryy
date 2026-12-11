@@ -67,6 +67,11 @@ Future<void> main() async {
       debugPrint('AudioService init failed: $e');
     }
   }
+  await Future.wait([
+    LocaleService.instance.init(),
+    ThemeService.instance.init(),
+    AppSettingsService.instance.init(),
+  ]);
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -648,7 +653,7 @@ class _DesktopSidebar extends StatelessWidget {
     return Container(
       width: sidebarWidth,
       decoration: BoxDecoration(
-        color: AkoryyColors.surface.withValues(alpha: 0.72),
+        color: AkoryyColors.solidSurface.withValues(alpha: 0.88),
         border: Border(
           right: BorderSide(color: AkoryyColors.border, width: 1),
         ),
@@ -736,9 +741,10 @@ class _DesktopSidebar extends StatelessWidget {
               ],
               const Spacer(),
               Container(
-                padding: const EdgeInsets.all(10),
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 decoration: BoxDecoration(
-                  color: AkoryyColors.elevated.withValues(alpha: 0.65),
+                  color: AkoryyColors.bg.withValues(alpha: 0.55),
                   borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: AkoryyColors.border),
                 ),
@@ -746,7 +752,7 @@ class _DesktopSidebar extends StatelessWidget {
                   'F11 — Весь экран\nAlt+P — Play/Pause\nCtrl+← / → — Трек',
                   style: TextStyle(
                     fontSize: 11,
-                    height: 1.45,
+                    height: 1.5,
                     color: AkoryyColors.textSecondary,
                   ),
                 ),
