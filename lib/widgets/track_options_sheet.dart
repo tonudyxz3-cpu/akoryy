@@ -383,7 +383,7 @@ void _showDesktopTrackOptionsDialog({
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Dismiss',
-    barrierColor: Colors.black.withValues(alpha: 0.42),
+    barrierColor: Colors.black.withValues(alpha: 0.18),
     transitionDuration: const Duration(milliseconds: 220),
     transitionBuilder: (ctx, anim, _, child) {
       final curved = CurvedAnimation(
@@ -393,40 +393,47 @@ void _showDesktopTrackOptionsDialog({
       );
       return FadeTransition(
         opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.94, end: 1.0).animate(curved),
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0.08, 0),
+            end: Offset.zero,
+          ).animate(curved),
           child: child,
         ),
       );
     },
     pageBuilder: (dlgCtx, _, _) {
-      return Center(
-        child: Material(
-          type: MaterialType.transparency,
-          child: ListenableBuilder(
-            listenable: Listenable.merge([library, player]),
-            builder: (ctx, _) {
-              final isLight = ThemeService.instance.isLight;
-              final isLiked = library.isLiked(track.id);
-              final isDownloaded =
-                  track.isDownloaded || library.isDownloaded(track.id);
-              final isDownloadingThis = player.isDownloading &&
-                  player.downloadingTrackId == track.id;
-              final dividerColor = isLight
-                  ? Colors.black.withValues(alpha: 0.08)
-                  : Colors.white.withValues(alpha: 0.08);
-              final panelBg = isLight
-                  ? const Color(0xEBFAFAFC)
-                  : const Color(0xD8141418);
-              final borderCol = isLight
-                  ? Colors.black.withValues(alpha: 0.10)
-                  : Colors.white.withValues(alpha: 0.14);
+      return SafeArea(
+        child: Align(
+          alignment: Alignment.topRight,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 64, 24, 24),
+            child: Material(
+              type: MaterialType.transparency,
+              child: ListenableBuilder(
+                listenable: Listenable.merge([library, player]),
+                builder: (ctx, _) {
+                  final isLight = ThemeService.instance.isLight;
+                  final isLiked = library.isLiked(track.id);
+                  final isDownloaded =
+                      track.isDownloaded || library.isDownloaded(track.id);
+                  final isDownloadingThis = player.isDownloading &&
+                      player.downloadingTrackId == track.id;
+                  final dividerColor = isLight
+                      ? Colors.black.withValues(alpha: 0.08)
+                      : Colors.white.withValues(alpha: 0.08);
+                  final panelBg = isLight
+                      ? const Color(0xEBFAFAFC)
+                      : const Color(0xD8141418);
+                  final borderCol = isLight
+                      ? Colors.black.withValues(alpha: 0.10)
+                      : Colors.white.withValues(alpha: 0.14);
 
-              return ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: 356,
-                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.84,
-                ),
+                  return ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: 312,
+                      maxHeight: MediaQuery.sizeOf(ctx).height * 0.82,
+                    ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(20),
                   child: BackdropFilter(
@@ -711,7 +718,9 @@ void _showDesktopTrackOptionsDialog({
             },
           ),
         ),
-      );
+      ),
+    ),
+  );
     },
   );
 }
