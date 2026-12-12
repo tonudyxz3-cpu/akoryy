@@ -14,6 +14,7 @@ import 'gestures_settings_screen.dart';
 import 'mini_player_settings_screen.dart';
 import 'player_settings_screen.dart';
 import 'view_settings_screen.dart';
+import 'yandex_music_settings_screen.dart';
 
 class SettingsScreen extends StatelessWidget {
   final LibraryService library;
@@ -139,6 +140,23 @@ class SettingsScreen extends StatelessWidget {
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => const CustomizationScreen(),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 20),
+
+                _SectionTitle(S.t('Источники музыки', 'Music Sources')),
+                const SizedBox(height: 8),
+                _SettingsRow(
+                  icon: Icons.music_note_rounded,
+                  title: S.t('Яндекс Музыка', 'Yandex Music'),
+                  trailingText: AppSettingsService.instance.isYandexMusicEnabled
+                      ? S.t('Подключено', 'Connected')
+                      : S.t('Не подключено', 'Not connected'),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const YandexMusicSettingsScreen(),
                     ),
                   ),
                 ),

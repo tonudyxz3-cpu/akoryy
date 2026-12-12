@@ -217,7 +217,8 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
       listenable: Listenable.merge([widget.library, LocaleService.instance]),
       builder: (context, _) {
         final liked = widget.library.likedPlaylist;
-        final offlineCount = widget.library.offlineTracks.length;
+        final offlineTracks = widget.library.offlineTracks;
+        final offlineCount = offlineTracks.length;
         final userPlaylists = _sortedPlaylists(widget.library.playlists);
         final artists = widget.library.likedArtists;
 
@@ -231,6 +232,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
               icon: Icons.favorite_rounded,
               title: S.t('Любимые', 'Liked'),
               subtitle: '${liked.tracks.length} ${S.t('треков', 'tracks')}',
+              coverTrack: liked.tracks.isNotEmpty ? liked.tracks.first : null,
               onTap: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
@@ -247,6 +249,8 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
               icon: Icons.download_rounded,
               title: S.t('Скачанные', 'Downloads'),
               subtitle: '$offlineCount ${S.t('треков', 'tracks')}',
+              coverTrack:
+                  offlineTracks.isNotEmpty ? offlineTracks.first : null,
               onTap: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
@@ -477,17 +481,20 @@ class _SystemSquareCard extends StatelessWidget {
   final IconData icon;
   final String title;
   final String subtitle;
+  final TrackItem? coverTrack;
   final VoidCallback onTap;
 
   const _SystemSquareCard({
     required this.icon,
     required this.title,
     required this.subtitle,
+    this.coverTrack,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final hasCover = coverTrack != null;
     return GestureDetector(
       onTap: onTap,
       child: Column(
@@ -496,18 +503,68 @@ class _SystemSquareCard extends StatelessWidget {
           AspectRatio(
             aspectRatio: 1,
             child: Container(
-              padding: const EdgeInsets.all(16),
+              clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
                 color: AkoryyColors.surface,
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: AkoryyColors.border),
               ),
-              alignment: Alignment.bottomLeft,
-              child: Icon(
-                icon,
-                size: 32,
-                color: AkoryyColors.textPrimary,
-              ),
+              child: hasCover
+                  ? Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        TrackArtwork(
+                          track: coverTrack!,
+                          size: 220,
+                          borderRadius: 0,
+                        ),
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Colors.transparent,
+                                  Colors.black.withValues(alpha: 0.55),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          left: 12,
+                          bottom: 12,
+                          child: Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.18),
+                              ),
+                            ),
+                            child: Icon(
+                              icon,
+                              size: 18,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Align(
+                        alignment: Alignment.bottomLeft,
+                        child: Icon(
+                          icon,
+                          size: 32,
+                          color: AkoryyColors.textPrimary,
+                        ),
+                      ),
+                    ),
             ),
           ),
           const SizedBox(height: 8),
@@ -580,7 +637,8 @@ class _GridPlaylistTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final covers = playlist.tracks.take(4).toList();
+    final latestTrack =
+        playlist.tracks.isNotEmpty ? playlist.tracks.first : null;
 
     return GestureDetector(
       onTap: onTap,
@@ -596,7 +654,7 @@ class _GridPlaylistTile extends StatelessWidget {
                 borderRadius: BorderRadius.circular(18),
                 border: Border.all(color: AkoryyColors.border),
               ),
-              child: covers.isEmpty
+              child: latestTrack == null
                   ? Center(
                       child: Icon(
                         Icons.playlist_play_rounded,
@@ -604,23 +662,11 @@ class _GridPlaylistTile extends StatelessWidget {
                         color: AkoryyColors.textSecondary,
                       ),
                     )
-                  : covers.length < 4
-                      ? TrackArtwork(
-                          track: covers.first,
-                          size: 200,
-                          borderRadius: 0,
-                        )
-                      : GridView.count(
-                          crossAxisCount: 2,
-                          physics: const NeverScrollableScrollPhysics(),
-                          children: covers
-                              .map((t) => TrackArtwork(
-                                    track: t,
-                                    size: 100,
-                                    borderRadius: 0,
-                                  ))
-                              .toList(),
-                        ),
+                  : TrackArtwork(
+                      track: latestTrack,
+                      size: 220,
+                      borderRadius: 0,
+                    ),
             ),
           ),
           const SizedBox(height: 8),

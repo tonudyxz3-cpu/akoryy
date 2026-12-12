@@ -34,29 +34,48 @@ class AkoryyColors {
           : bg;
 
   static Color get surface {
-    if (_mode == AppThemeMode.light) return _cfg.palette.lightSurfaceTint;
-    if (_mode == AppThemeMode.liquid || _cfg.glassEnabled) {
-      final a = (0.08 + _cfg.glassOpacity * 0.14).clamp(0.08, 0.24);
-      return Colors.white.withValues(alpha: a);
+    if (_mode == AppThemeMode.light) {
+      if (_cfg.glassEnabled) {
+        final a = (0.48 + _cfg.glassOpacity * 0.44).clamp(0.45, 0.92);
+        return _cfg.palette.lightSurfaceTint.withValues(alpha: a);
+      }
+      return _cfg.palette.lightSurfaceTint;
+    }
+    if (_cfg.glassEnabled) {
+      final a = (0.36 + _cfg.glassOpacity * 0.50).clamp(0.32, 0.88);
+      return _cfg.palette.darkSurfaceTint.withValues(alpha: a);
+    }
+    if (_mode == AppThemeMode.liquid) {
+      return _cfg.palette.darkSurfaceTint.withValues(alpha: 0.72);
     }
     return _cfg.palette.darkSurfaceTint;
   }
 
   static Color get elevated {
-    if (_mode == AppThemeMode.light) return _cfg.palette.lightElevatedTint;
-    if (_mode == AppThemeMode.liquid || _cfg.glassEnabled) {
-      final a = (0.12 + _cfg.glassOpacity * 0.16).clamp(0.12, 0.30);
-      return Colors.white.withValues(alpha: a);
+    if (_mode == AppThemeMode.light) {
+      if (_cfg.glassEnabled) {
+        final a = (0.55 + _cfg.glassOpacity * 0.40).clamp(0.50, 0.95);
+        return _cfg.palette.lightElevatedTint.withValues(alpha: a);
+      }
+      return _cfg.palette.lightElevatedTint;
+    }
+    if (_cfg.glassEnabled) {
+      final a = (0.48 + _cfg.glassOpacity * 0.44).clamp(0.42, 0.92);
+      return _cfg.palette.darkElevatedTint.withValues(alpha: a);
+    }
+    if (_mode == AppThemeMode.liquid) {
+      return _cfg.palette.darkElevatedTint.withValues(alpha: 0.80);
     }
     return _cfg.palette.darkElevatedTint;
   }
 
   static Color get border {
     if (_mode == AppThemeMode.light) {
-      return Colors.black.withValues(alpha: 0.08);
+      return Colors.black.withValues(alpha: 0.09);
     }
     if (_mode == AppThemeMode.liquid || _cfg.glassEnabled) {
-      return const Color(0x36FFFFFF);
+      final tint = Color.lerp(Colors.white, _cfg.palette.accentColor, 0.22)!;
+      return tint.withValues(alpha: 0.16);
     }
     return Colors.white.withValues(alpha: 0.08);
   }
@@ -81,7 +100,8 @@ class AkoryyColors {
   /// Always opaque surface color for dialogs, sheets, and banner scrims.
   static Color get solidSurface => switch (_mode) {
         AppThemeMode.light => _cfg.palette.lightSurfaceTint,
-        AppThemeMode.liquid => const Color(0xFF151924),
+        AppThemeMode.liquid =>
+          Color.lerp(_cfg.palette.darkSurfaceTint, const Color(0xFF141B29), 0.35)!,
         AppThemeMode.black => _cfg.palette.darkSurfaceTint,
       };
 
@@ -210,8 +230,9 @@ class AkoryyTheme {
       build(mode: ThemeService.instance.mode, accent: accent);
 }
 
-/// Ultra-lightweight 120Hz page transition: only animates the incoming page
-/// (fade + subtle 0.97->1.0 scale) without dragging heavy background layers.
+/// Clean 120Hz page transition that fades out the outgoing route before fading
+/// in the incoming route, preventing double-exposure overlap when transparent
+/// glass / custom-background Scaffolds are pushed on top of each other.
 class _FastFadeTransitionsBuilder extends PageTransitionsBuilder {
   const _FastFadeTransitionsBuilder();
 
@@ -223,16 +244,32 @@ class _FastFadeTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final curved = CurvedAnimation(
+    final fadeIn = CurvedAnimation(
+      parent: animation,
+      curve: const Interval(0.22, 1.0, curve: Curves.easeOutCubic),
+      reverseCurve: const Interval(0.0, 0.65, curve: Curves.easeInCubic),
+    );
+    final scaleIn = CurvedAnimation(
       parent: animation,
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
     );
+    final fadeOut = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(
+        parent: secondaryAnimation,
+        curve: const Interval(0.0, 0.55, curve: Curves.easeOutCubic),
+        reverseCurve: const Interval(0.45, 1.0, curve: Curves.easeInCubic),
+      ),
+    );
+
     return FadeTransition(
-      opacity: curved,
-      child: ScaleTransition(
-        scale: Tween<double>(begin: 0.97, end: 1.0).animate(curved),
-        child: child,
+      opacity: fadeOut,
+      child: FadeTransition(
+        opacity: fadeIn,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.985, end: 1.0).animate(scaleIn),
+          child: child,
+        ),
       ),
     );
   }

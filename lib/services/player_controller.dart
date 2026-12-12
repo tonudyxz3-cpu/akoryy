@@ -132,7 +132,22 @@ class PlayerController extends ChangeNotifier {
     // android.media.audiofx.Equalizer(0, audioSessionId) without a try/catch
     // on the Android main thread, causing an instant native crash on many
     // Android 12-16 devices / Bluetooth audio routes when any track starts.
-    _audioPlayer = AudioPlayer();
+    _audioPlayer = (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+        ? AudioPlayer(
+            audioLoadConfiguration: AudioLoadConfiguration(
+              androidLoadControl: AndroidLoadControl(
+                minBufferDuration: const Duration(seconds: 20),
+                maxBufferDuration: const Duration(seconds: 50),
+                bufferForPlaybackDuration: const Duration(milliseconds: 1200),
+                bufferForPlaybackAfterRebufferDuration:
+                    const Duration(milliseconds: 2500),
+              ),
+              darwinLoadControl: DarwinLoadControl(
+                preferredForwardBufferDuration: const Duration(seconds: 25),
+              ),
+            ),
+          )
+        : AudioPlayer();
     _syncFromAppSettings(notify: false);
     AppSettingsService.instance.addListener(_onAppSettingsChanged);
     _roomService?.onRemoteRoomState = _applyRemoteRoomState;
@@ -548,7 +563,9 @@ class PlayerController extends ChangeNotifier {
 
     _durSub = _audioPlayer.durationStream.listen(
       (dur) {
-        if (dur != null) {
+        // Ignore WinRT TimeSpan::max() sentinel (~256204778:48:05) returned by
+        // Windows Media Foundation for fragmented MP4 / unknown-length streams.
+        if (dur != null && dur > Duration.zero && dur.inHours < 24) {
           _duration = dur;
           final track = currentTrack;
           if (track != null) {
@@ -727,6 +744,7 @@ class PlayerController extends ChangeNotifier {
     _position = Duration.zero;
     _duration = Duration(seconds: track.durationSec);
     _lastError = null;
+    _lastStreamError = null;
     _audioHandler?.updateNowPlaying(track);
     unawaited(CoverPaletteService.instance.updateForTrack(track));
     _safeNotify();
@@ -739,20 +757,48 @@ class PlayerController extends ChangeNotifier {
       if (track.isDownloaded &&
           track.localPath != null &&
           await File(track.localPath!).exists()) {
-        await _audioPlayer.setFilePath(track.localPath!);
-        if (requestId != _playbackRequestId || _disposed) return;
-        await _applyPlaybackSpeed();
-        unawaited(_libraryService.addToRecent(track));
-        unawaited(_safePlayPlayer());
-        return;
+        try {
+          await _loadLocalAudioFile(
+            File(track.localPath!),
+            'local_${track.id}_$requestId',
+          );
+          if (requestId != _playbackRequestId || _disposed) return;
+          await _applyPlaybackSpeed();
+          unawaited(_libraryService.addToRecent(track));
+          unawaited(_safePlayPlayer());
+          return;
+        } on PlayerInterruptedException {
+          return;
+        } catch (e) {
+          debugPrint('Local file playback failed (${track.localPath}), falling back to online: $e');
+          await _safeStopPlayer();
+          if (requestId != _playbackRequestId || _disposed) return;
+        }
       }
 
       final streams = await _musicService
           .resolveStreams(track)
-          .timeout(const Duration(seconds: 15), onTimeout: () => const []);
+          .timeout(const Duration(seconds: 18), onTimeout: () => const []);
       if (requestId != _playbackRequestId || _disposed) return;
 
       bool started = await _tryStartStreams(streams, requestId, track);
+
+      // If initial streams failed (e.g. stale/IP-bound cached URL after
+      // switching Wi-Fi <-> LTE, or 403 from first YT client), invalidate
+      // cache and retry once with fresh / alternative client streams.
+      if (!started &&
+          streams.isNotEmpty &&
+          requestId == _playbackRequestId &&
+          !_disposed) {
+        _musicService.invalidateStreamCache(track.id);
+        final freshStreams = await _musicService
+            .resolveStreams(track, forceRefresh: true)
+            .timeout(const Duration(seconds: 15), onTimeout: () => const []);
+        if (requestId != _playbackRequestId || _disposed) return;
+        if (freshStreams.isNotEmpty) {
+          started = await _tryStartStreams(freshStreams, requestId, track);
+        }
+      }
 
       // Fast cross-source fallback: if one source fails, try the top match from the other.
       if (!started && requestId == _playbackRequestId && !_disposed) {
@@ -821,53 +867,118 @@ class PlayerController extends ChangeNotifier {
 
   String? _lastStreamError;
 
+  Future<void> _loadLocalAudioFile(File file, String key) async {
+    // On Windows, WinRT MediaSource::CreateFromUri fails on `file:///` URIs
+    // containing percent-encoded non-ASCII characters (e.g. Cyrillic `Документы`).
+    // Serving the local file over our loopback HTTP proxy uses a pure-ASCII URL
+    // with full byte-range support and works reliably for any filesystem path.
+    if (!kIsWeb && Platform.isWindows) {
+      try {
+        final proxyUrl = await _proxy.registerLocalFile(key: key, file: file);
+        await _loadAudioUrl(proxyUrl);
+        return;
+      } on PlayerInterruptedException {
+        rethrow;
+      } catch (e) {
+        debugPrint('Local file proxy failed, trying direct setFilePath: $e');
+        await _safeStopPlayer();
+      }
+      await _audioPlayer.setFilePath(file.path);
+      return;
+    }
+
+    try {
+      await _audioPlayer.setFilePath(file.path);
+    } on PlayerInterruptedException {
+      rethrow;
+    } catch (e) {
+      debugPrint('Direct setFilePath failed, trying local file proxy: $e');
+      await _safeStopPlayer();
+      final proxyUrl = await _proxy.registerLocalFile(key: key, file: file);
+      await _loadAudioUrl(proxyUrl);
+    }
+  }
+
+  Future<void> _loadAudioUrl(
+    String url, {
+    Map<String, String> headers = const {},
+  }) async {
+    if (headers.isEmpty) {
+      await _audioPlayer.setUrl(url).timeout(const Duration(seconds: 15));
+    } else {
+      await _audioPlayer
+          .setAudioSource(
+            AudioSource.uri(Uri.parse(url), headers: headers),
+          )
+          .timeout(const Duration(seconds: 15));
+    }
+  }
+
   Future<bool> _tryStartStreams(
       List<ResolvedStream> streams, int requestId, TrackItem track) async {
-    _lastStreamError = null;
-    for (final stream in streams) {
+    for (int i = 0; i < streams.length; i++) {
+      final stream = streams[i];
       if (requestId != _playbackRequestId || _disposed) return false;
-      try {
-        String playUrl = stream.url;
-        if (!stream.isHls &&
-            stream.totalBytes != null &&
-            stream.totalBytes! > 0 &&
-            playUrl.startsWith('https://')) {
-          try {
-            playUrl = await _proxy.register(
-              key: '${track.id}_$requestId',
-              url: stream.url,
-              totalBytes: stream.totalBytes!,
-              contentType: stream.mimeType ?? 'audio/mp4',
-            );
-          } catch (e) {
-            debugPrint('LocalStreamProxy register fallback to direct URL: $e');
-            playUrl = stream.url;
+
+      final canProxyProgressive = !kIsWeb &&
+          !stream.isHls &&
+          stream.totalBytes != null &&
+          stream.totalBytes! > 0 &&
+          stream.url.startsWith('https://');
+      final canProxyHls =
+          !kIsWeb && stream.isHls && stream.url.startsWith('https://');
+
+      // Build ordered playback attempts for this stream:
+      // 1) Local chunked/HLS proxy (avoids ~16 KB CDN stalls & googlevideo throttling)
+      // 2) Direct HTTPS URL fallback if proxy or loopback fails on device
+      final attempts = <({String url, Map<String, String> headers, bool proxied})>[];
+      if (canProxyHls) {
+        try {
+          final proxyUrl = await _proxy.registerHls(
+            key: '${track.id}_${requestId}_$i',
+            url: stream.url,
+            headers: stream.headers,
+          );
+          attempts.add((url: proxyUrl, headers: const {}, proxied: true));
+        } catch (e) {
+          debugPrint('LocalStreamProxy HLS register fallback to direct URL: $e');
+        }
+      } else if (canProxyProgressive) {
+        try {
+          final proxyUrl = await _proxy.register(
+            key: '${track.id}_${requestId}_$i',
+            url: stream.url,
+            totalBytes: stream.totalBytes!,
+            contentType: stream.mimeType ?? 'audio/mp4',
+            headers: stream.headers,
+          );
+          attempts.add((url: proxyUrl, headers: const {}, proxied: true));
+        } catch (e) {
+          debugPrint('LocalStreamProxy register fallback to direct URL: $e');
+        }
+      }
+      attempts.add((url: stream.url, headers: stream.headers, proxied: false));
+
+      for (final attempt in attempts) {
+        if (requestId != _playbackRequestId || _disposed) return false;
+        try {
+          await _loadAudioUrl(attempt.url, headers: attempt.headers);
+          if (requestId != _playbackRequestId || _disposed) return false;
+          await _applyPlaybackSpeed();
+          unawaited(_safePlayPlayer());
+          return true;
+        } on PlayerInterruptedException {
+          return false;
+        } catch (e) {
+          _lastStreamError = e.toString();
+          debugPrint(
+            'Stream play attempt failed (${attempt.proxied ? "proxy" : "direct"}): $e',
+          );
+          if (attempt.proxied) {
+            _proxy.cancelActive();
           }
+          await _safeStopPlayer();
         }
-
-        if (requestId != _playbackRequestId || _disposed) return false;
-
-        if (stream.headers.isEmpty) {
-          await _audioPlayer
-              .setUrl(playUrl)
-              .timeout(const Duration(seconds: 10));
-        } else {
-          await _audioPlayer
-              .setAudioSource(
-                AudioSource.uri(Uri.parse(playUrl), headers: stream.headers),
-              )
-              .timeout(const Duration(seconds: 10));
-        }
-        if (requestId != _playbackRequestId || _disposed) return false;
-        await _applyPlaybackSpeed();
-        unawaited(_safePlayPlayer());
-        return true;
-      } on PlayerInterruptedException {
-        return false;
-      } catch (e) {
-        _lastStreamError = e.toString();
-        debugPrint('Stream play attempt failed: $e');
-        await _safeStopPlayer();
       }
     }
     return false;
@@ -882,7 +993,7 @@ class PlayerController extends ChangeNotifier {
     try {
       final streams = await _musicService
           .resolveStreams(streamTrack)
-          .timeout(const Duration(seconds: 12), onTimeout: () => const []);
+          .timeout(const Duration(seconds: 15), onTimeout: () => const []);
       if (requestId != _playbackRequestId || _disposed) return false;
       if (streams.isEmpty) return false;
 
@@ -890,51 +1001,66 @@ class PlayerController extends ChangeNotifier {
       await _safeStopPlayer();
       if (requestId != _playbackRequestId || _disposed) return false;
 
-      for (final stream in streams) {
+      for (int i = 0; i < streams.length; i++) {
+        final stream = streams[i];
         if (requestId != _playbackRequestId || _disposed) return false;
-        try {
-          String playUrl = stream.url;
-          if (!stream.isHls &&
-              stream.totalBytes != null &&
-              stream.totalBytes! > 0 &&
-              playUrl.startsWith('https://')) {
-            try {
-              playUrl = await _proxy.register(
-                key: 'ab_${streamTrack.id}_$requestId',
-                url: stream.url,
-                totalBytes: stream.totalBytes!,
-                contentType: stream.mimeType ?? 'audio/mp4',
-              );
-            } catch (_) {
-              playUrl = stream.url;
-            }
-          }
 
-          if (stream.headers.isEmpty) {
-            await _audioPlayer
-                .setUrl(playUrl)
-                .timeout(const Duration(seconds: 10));
-          } else {
-            await _audioPlayer
-                .setAudioSource(
-                  AudioSource.uri(Uri.parse(playUrl), headers: stream.headers),
-                )
-                .timeout(const Duration(seconds: 10));
-          }
+        final canProxyProgressive = !kIsWeb &&
+            !stream.isHls &&
+            stream.totalBytes != null &&
+            stream.totalBytes! > 0 &&
+            stream.url.startsWith('https://');
+        final canProxyHls =
+            !kIsWeb && stream.isHls && stream.url.startsWith('https://');
+
+        final attempts = <({String url, Map<String, String> headers, bool proxied})>[];
+        if (canProxyHls) {
+          try {
+            final proxyUrl = await _proxy.registerHls(
+              key: 'ab_${streamTrack.id}_${requestId}_$i',
+              url: stream.url,
+              headers: stream.headers,
+            );
+            attempts.add((url: proxyUrl, headers: const {}, proxied: true));
+          } catch (_) {}
+        } else if (canProxyProgressive) {
+          try {
+            final proxyUrl = await _proxy.register(
+              key: 'ab_${streamTrack.id}_${requestId}_$i',
+              url: stream.url,
+              totalBytes: stream.totalBytes!,
+              contentType: stream.mimeType ?? 'audio/mp4',
+              headers: stream.headers,
+            );
+            attempts.add((url: proxyUrl, headers: const {}, proxied: true));
+          } catch (_) {}
+        }
+        attempts.add((url: stream.url, headers: stream.headers, proxied: false));
+
+        for (final attempt in attempts) {
           if (requestId != _playbackRequestId || _disposed) return false;
-          await _applyPlaybackSpeed();
-          if (resumePosition.inMilliseconds > 500) {
-            await _safeSeekPlayer(resumePosition);
+          try {
+            await _loadAudioUrl(attempt.url, headers: attempt.headers);
+            if (requestId != _playbackRequestId || _disposed) return false;
+            await _applyPlaybackSpeed();
+            if (resumePosition.inMilliseconds > 500) {
+              await _safeSeekPlayer(resumePosition);
+            }
+            if (shouldPlay) {
+              unawaited(_safePlayPlayer());
+            }
+            return true;
+          } on PlayerInterruptedException {
+            return false;
+          } catch (e) {
+            debugPrint(
+              'AntiBlur stream attempt failed (${attempt.proxied ? "proxy" : "direct"}): $e',
+            );
+            if (attempt.proxied) {
+              _proxy.cancelActive();
+            }
+            await _safeStopPlayer();
           }
-          if (shouldPlay) {
-            unawaited(_safePlayPlayer());
-          }
-          return true;
-        } on PlayerInterruptedException {
-          return false;
-        } catch (e) {
-          debugPrint('AntiBlur stream attempt failed: $e');
-          await _safeStopPlayer();
         }
       }
       return false;
@@ -1163,7 +1289,10 @@ class PlayerController extends ChangeNotifier {
         _proxy.cancelActive();
         await _safeStopPlayer();
         if (requestId != _playbackRequestId || _disposed) return;
-        await _audioPlayer.setFilePath(original.localPath!);
+        await _loadLocalAudioFile(
+          File(original.localPath!),
+          'local_ab_${original.id}_$requestId',
+        );
         await _applyPlaybackSpeed();
         if (resumePos.inMilliseconds > 500) {
           await _safeSeekPlayer(resumePos);
@@ -1382,31 +1511,61 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<bool> _downloadSingleTrackCore(TrackItem track) async {
-    final streams = await _musicService.resolveDownloadableStreams(track);
-    if (streams.isEmpty) return false;
+    Future<bool> tryStreams(List<ResolvedStream> streams) async {
+      for (final stream in streams) {
+        if (_disposed) return false;
+        final ext = _musicService.preferredFileExtension(stream);
+        final targetFile = await _libraryService.getOfflineTargetFile(
+          track.id,
+          extension: ext,
+        );
+        if (targetFile == null) continue;
 
-    for (final stream in streams) {
-      if (_disposed) return false;
-      final ext = _musicService.preferredFileExtension(stream);
-      final targetFile =
-          await _libraryService.getOfflineTargetFile(track.id, extension: ext);
-      if (targetFile == null) continue;
+        final ok = await _musicService.downloadToFile(
+          stream,
+          targetFile,
+          (p) {
+            _downloadProgress = p;
+            _safeNotify();
+          },
+        );
 
-      final ok = await _musicService.downloadToFile(
-        stream,
-        targetFile,
-        (p) {
-          _downloadProgress = p;
-          _safeNotify();
-        },
-      );
+        if (ok) {
+          await _libraryService.markDownloaded(track, targetFile.path);
+          return true;
+        }
+      }
+      return false;
+    }
 
-      if (ok) {
-        await _libraryService.markDownloaded(track, targetFile.path);
+    try {
+      final streams = await _musicService.resolveDownloadableStreams(track);
+      if (streams.isNotEmpty && await tryStreams(streams)) {
         return true;
       }
+
+      // Secondary cross-source fallback if all primary streams failed during download.
+      if (_disposed) return false;
+      final cleanTitle = track.title
+          .replaceAll(RegExp(r'\([^)]*\)|\[[^\]]*\]'), '')
+          .trim();
+      final query =
+          '${track.artist} ${cleanTitle.isNotEmpty ? cleanTitle : track.title}';
+      final altList = track.isSoundCloud
+          ? await _musicService.searchYouTubeMusic(query)
+          : await _musicService.searchSoundCloud(query);
+      for (final alt in altList.take(2)) {
+        if (_disposed) return false;
+        final altStreams = await _musicService.resolveDownloadableStreams(alt);
+        if (altStreams.isNotEmpty && await tryStreams(altStreams)) {
+          return true;
+        }
+      }
+      return false;
+    } catch (e) {
+      debugPrint('Download track error (${track.title}): $e');
+      return false;
     }
-    return false;
   }
 
   Future<bool> downloadTrack(TrackItem track) async {

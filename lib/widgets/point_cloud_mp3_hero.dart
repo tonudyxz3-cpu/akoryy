@@ -571,8 +571,8 @@ class _HighDensityPointCloudPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final cx = size.width * 0.5;
-    final cy = size.height * 0.49;
-    final scale = math.min(size.width, size.height) * 0.46;
+    final cy = size.height * 0.52;
+    final scale = math.min(size.width, size.height) * 0.45;
     const double cameraDist = 4.3;
 
     final cosY = math.cos(yaw);
@@ -625,11 +625,12 @@ class _HighDensityPointCloudPainter extends CustomPainter {
       if (count == 0) continue;
       final frac = b / (_bucketCount - 1);
       final alpha = (0.12 + frac * 0.88).clamp(0.12, 1.0);
+      final sizeFactor = (size.height / 368.0).clamp(1.0, 1.45);
       paint
         ..color = isLight
             ? Color.fromRGBO(14, 14, 18, alpha)
             : Color.fromRGBO(250, 250, 248, alpha)
-        ..strokeWidth = 1.05 + frac * 1.40;
+        ..strokeWidth = (1.05 + frac * 1.40) * sizeFactor;
 
       canvas.drawRawPoints(
         PointMode.points,

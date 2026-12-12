@@ -1,16 +1,22 @@
 {
+    "id": "./",
     "name": "akoryy",
     "short_name": "akoryy",
     "start_url": "./",
     "scope": "./",
     "display": "standalone",
     "display_override": ["standalone", "fullscreen"],
-    "background_color": "#000000",
-    "theme_color": "#000000",
+    "background_color": "#09090B",
+    "theme_color": "#09090B",
     "description": "akoryy — music player",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
+        {
+            "src": "icons/apple-touch-icon.png",
+            "sizes": "180x180",
+            "type": "image/png"
+        },
         {
             "src": "icons/Icon-192.png",
             "sizes": "192x192",

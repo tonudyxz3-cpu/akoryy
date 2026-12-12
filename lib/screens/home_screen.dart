@@ -311,14 +311,17 @@ class _HomeScreenState extends State<HomeScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text(
-                    'akoryy',
-                    style: TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.4,
-                    ),
-                  ),
+                  if (!DesktopLayout.isDesktop(context))
+                    const Text(
+                      'akoryy',
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.4,
+                      ),
+                    )
+                  else
+                    const SizedBox.shrink(),
                   Row(
                     children: [
                       if (widget.player.isSleepTimerActive)
@@ -465,7 +468,10 @@ class _HomeScreenState extends State<HomeScreen> {
               // 2. Frameless High-Density 3D Point-Cloud MP3 Player + EarPods
               PointCloudMp3Hero(
                 isPlaying: widget.player.isPlaying,
-                height: 368,
+                height: DesktopLayout.isDesktop(context)
+                    ? (MediaQuery.sizeOf(context).height * 0.48)
+                        .clamp(440.0, 560.0)
+                    : 368,
                 isVisible: widget.isActiveTab,
               ),
 

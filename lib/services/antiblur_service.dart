@@ -46,6 +46,7 @@ class UnblurredMapping {
   TrackItem toTrackItem(TrackItem original) {
     final src = MusicSource.fromSourceName(targetPlatform);
     final prefix = switch (src) {
+      MusicSource.yandexMusic => 'ym_',
       MusicSource.soundcloud => 'sc_',
       MusicSource.youtubeMusic => 'yt_',
     };

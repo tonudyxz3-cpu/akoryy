@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/track.dart';
+import '../services/app_settings_service.dart';
 import '../services/library_service.dart';
 import '../services/locale_service.dart';
 import '../services/music_service.dart';
@@ -33,9 +34,10 @@ class _SearchScreenState extends State<SearchScreen> {
   final List<ArtistProfile> _artists = [];
   final Set<MusicSource> _failedSources = {};
 
-  /// Selected platforms for multi-search (YouTube Music and/or SoundCloud).
-  /// Ordered by catalog priority: YT Music -> SoundCloud.
-  final Set<MusicSource> _selectedSources = MusicSource.values.toSet();
+  /// Selected platforms for multi-search (Yandex Music when connected, YouTube Music, SoundCloud).
+  final Set<MusicSource> _selectedSources =
+      AkoryyMusicService.availableSources.toSet();
+  bool _lastYandexEnabled = AppSettingsService.instance.isYandexMusicEnabled;
 
   /// Active result tab filter: null means "Все выбранные", otherwise a specific source.
   MusicSource? _activeResultTab;
@@ -46,13 +48,39 @@ class _SearchScreenState extends State<SearchScreen> {
   int _searchGeneration = 0;
 
   @override
+  void initState() {
+    super.initState();
+    AppSettingsService.instance.addListener(_onSettingsChanged);
+  }
+
+  void _onSettingsChanged() {
+    final ymEnabled = AppSettingsService.instance.isYandexMusicEnabled;
+    if (ymEnabled == _lastYandexEnabled) return;
+    _lastYandexEnabled = ymEnabled;
+    if (!mounted) return;
+    setState(() {
+      if (ymEnabled) {
+        _selectedSources.add(MusicSource.yandexMusic);
+      } else {
+        _selectedSources.remove(MusicSource.yandexMusic);
+        if (_activeResultTab == MusicSource.yandexMusic) {
+          _activeResultTab = null;
+        }
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    AppSettingsService.instance.removeListener(_onSettingsChanged);
     _controller.dispose();
     super.dispose();
   }
 
   List<MusicSource> get _orderedSelectedSources =>
-      MusicSource.values.where(_selectedSources.contains).toList();
+      AkoryyMusicService.availableSources
+          .where(_selectedSources.contains)
+          .toList();
 
   void _toggleSource(MusicSource source) {
     setState(() {
@@ -109,6 +137,8 @@ class _SearchScreenState extends State<SearchScreen> {
       _isSearching = true;
       _hasSearched = true;
       _showNoSourceHint = false;
+      _results.clear();
+      _artists.clear();
       _failedSources.clear();
       if (_activeResultTab != null &&
           !sourcesSnapshot.contains(_activeResultTab)) {
@@ -116,10 +146,7 @@ class _SearchScreenState extends State<SearchScreen> {
       }
     });
 
-    try {
-      final res =
-          await widget.musicService.searchPlatforms(trimmed, sourcesSnapshot);
-
+    void applyResult(MultiSearchResult res) {
       if (!mounted || gen != _searchGeneration) return;
       for (final t in res.tracks) {
         widget.library.hydrateTrack(t);
@@ -136,6 +163,15 @@ class _SearchScreenState extends State<SearchScreen> {
           ..clear()
           ..addAll(res.failedSources);
       });
+    }
+
+    try {
+      final res = await widget.musicService.searchPlatforms(
+        trimmed,
+        sourcesSnapshot,
+        onPartialResult: applyResult,
+      );
+      applyResult(res);
     } catch (e) {
       debugPrint('SearchScreen _runSearch error: $e');
       if (mounted && gen == _searchGeneration) {
@@ -183,16 +219,17 @@ class _SearchScreenState extends State<SearchScreen> {
       .length;
 
   Widget _buildSourceChips() {
+    final available = AkoryyMusicService.availableSources;
     return SizedBox(
       height: 36,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
         padding: const EdgeInsets.symmetric(horizontal: 20),
-        itemCount: MusicSource.values.length,
+        itemCount: available.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (context, index) {
-          final src = MusicSource.values[index];
+          final src = available[index];
           final selected = _selectedSources.contains(src);
           return GestureDetector(
             onTap: () => _toggleSource(src),
@@ -340,16 +377,23 @@ class _SearchScreenState extends State<SearchScreen> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge(
-        [widget.library, widget.player, LocaleService.instance],
-      ),
+      listenable: Listenable.merge([
+        widget.library,
+        widget.player,
+        LocaleService.instance,
+        AppSettingsService.instance,
+      ]),
       builder: (context, _) {
         final visible = _filteredResults;
         final history = widget.library.searchHistory;
+        final hasArtistSource =
+            _selectedSources.contains(MusicSource.soundcloud) ||
+                _selectedSources.contains(MusicSource.yandexMusic);
         final showArtists = _artists.isNotEmpty &&
-            _selectedSources.contains(MusicSource.soundcloud) &&
+            hasArtistSource &&
             (_activeResultTab == null ||
-                _activeResultTab == MusicSource.soundcloud);
+                _activeResultTab == MusicSource.soundcloud ||
+                _activeResultTab == MusicSource.yandexMusic);
 
         return SafeArea(
           child: ResponsiveCenter(
@@ -469,7 +513,9 @@ class _SearchScreenState extends State<SearchScreen> {
                   ),
                 ),
               const SizedBox(height: 10),
-              if (_hasSearched && !_isSearching && _selectedSources.isNotEmpty)
+              if (_hasSearched &&
+                  (!_isSearching || _results.isNotEmpty) &&
+                  _selectedSources.isNotEmpty)
                 _buildResultFilterTabs(),
               if (_hasSearched &&
                   !_isSearching &&
@@ -485,10 +531,9 @@ class _SearchScreenState extends State<SearchScreen> {
                   ),
                 ),
               Expanded(
-                child: _isSearching
+                child: (_isSearching && _results.isEmpty && _artists.isEmpty)
                     ? TrackSkeletonList(
-                        showArtistsRow:
-                            _selectedSources.contains(MusicSource.soundcloud),
+                        showArtistsRow: hasArtistSource,
                       )
                     : !_hasSearched
                         ? history.isEmpty

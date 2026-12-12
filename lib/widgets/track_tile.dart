@@ -107,9 +107,15 @@ class TrackTile extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
           color: isCurrent
-              ? AkoryyColors.elevated.withValues(alpha: 0.65)
+              ? AkoryyColors.elevated
               : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
+          border: isCurrent
+              ? Border.all(
+                  color: AkoryyColors.accent.withValues(alpha: 0.25),
+                  width: 0.8,
+                )
+              : null,
         ),
         child: Row(
           children: [

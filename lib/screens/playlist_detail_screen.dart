@@ -903,22 +903,41 @@ class _PlaylistDetailScreenState extends State<PlaylistDetailScreen> {
                   child: Container(
                     width: 96,
                     height: 96,
+                    clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       color: AkoryyColors.surface,
                       borderRadius: BorderRadius.circular(24),
                       border: Border.all(color: AkoryyColors.border),
                     ),
-                    child: Icon(
-                      widget.isOfflineView
-                          ? Icons.download_rounded
-                          : widget.isRecentView
-                              ? Icons.history_rounded
-                              : isLikedPlaylist
-                                  ? Icons.favorite_rounded
-                                  : Icons.queue_music_rounded,
-                      size: 42,
-                      color: AkoryyColors.textPrimary,
-                    ),
+                    child: rawTracks.isNotEmpty &&
+                            rawTracks.first.artworkUrl != null &&
+                            rawTracks.first.artworkUrl!.isNotEmpty
+                        ? Image.network(
+                            rawTracks.first.artworkUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => Icon(
+                              widget.isOfflineView
+                                  ? Icons.download_rounded
+                                  : widget.isRecentView
+                                      ? Icons.history_rounded
+                                      : isLikedPlaylist
+                                          ? Icons.favorite_rounded
+                                          : Icons.queue_music_rounded,
+                              size: 42,
+                              color: AkoryyColors.textPrimary,
+                            ),
+                          )
+                        : Icon(
+                            widget.isOfflineView
+                                ? Icons.download_rounded
+                                : widget.isRecentView
+                                    ? Icons.history_rounded
+                                    : isLikedPlaylist
+                                        ? Icons.favorite_rounded
+                                        : Icons.queue_music_rounded,
+                            size: 42,
+                            color: AkoryyColors.textPrimary,
+                          ),
                   ),
                 ),
                 const SizedBox(height: 20),

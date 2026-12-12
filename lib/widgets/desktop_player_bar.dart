@@ -7,6 +7,7 @@ import '../services/library_service.dart';
 import '../services/locale_service.dart';
 import '../services/music_service.dart';
 import '../services/player_controller.dart';
+import '../services/theme_service.dart';
 import '../theme/akoryy_theme.dart';
 import 'track_artwork.dart';
 
@@ -86,11 +87,15 @@ class _DesktopPlayerBarState extends State<DesktopPlayerBar> {
                 final compact = barW < 1100;
                 final sideWidth = compact ? 228.0 : (barW >= 1600 ? 310.0 : 276.0);
                 final volSliderWidth = compact ? 72.0 : 100.0;
+                final hasTranslucentBg =
+                    AppSettingsService.instance.hasCustomAppBg ||
+                        ThemeService.instance.mode == AppThemeMode.liquid;
                 return Container(
               height: 84,
               padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 20),
               decoration: BoxDecoration(
-                color: AkoryyColors.solidSurface.withValues(alpha: 0.92),
+                color: AkoryyColors.solidSurface
+                    .withValues(alpha: hasTranslucentBg ? 0.52 : 0.92),
                 border: Border(
                   top: BorderSide(color: AkoryyColors.border, width: 1),
                 ),

@@ -4,6 +4,15 @@ import 'package:flutter/material.dart';
 /// 1. YouTube Music (official releases)
 /// 2. SoundCloud (broadest catalog, lower priority so remixes/reuploads don't drown official tracks)
 enum MusicSource {
+  yandexMusic(
+    sourceName: 'Я.Музыка',
+    displayName: 'Яндекс Музыка',
+    shortLabel: 'Я.Музыка',
+    priorityRank: 0,
+    priorityWeight: 28.0,
+    badgeColor: Color(0xFFFFCC00),
+    icon: Icons.music_note_rounded,
+  ),
   youtubeMusic(
     sourceName: 'YT Music',
     displayName: 'YouTube Music',
@@ -43,6 +52,12 @@ enum MusicSource {
 
   static MusicSource fromSourceName(String raw) {
     final lower = raw.trim().toLowerCase();
+    if (lower.contains('яндекс') ||
+        lower.contains('я.муз') ||
+        lower.contains('yandex') ||
+        lower == 'ym') {
+      return MusicSource.yandexMusic;
+    }
     if (lower.contains('yt') || lower.contains('youtube')) {
       return MusicSource.youtubeMusic;
     }
@@ -56,6 +71,7 @@ class ResolvedStream {
   final bool isHls;
   final int? totalBytes;
   final String? mimeType;
+  final Stream<List<int>> Function()? byteStreamFactory;
 
   const ResolvedStream({
     required this.url,
@@ -63,6 +79,7 @@ class ResolvedStream {
     this.isHls = false,
     this.totalBytes,
     this.mimeType,
+    this.byteStreamFactory,
   });
 }
 
@@ -104,10 +121,13 @@ class TrackItem {
   static String _stripPrefix(String id) {
     if (id.startsWith('sc_')) return id.substring(3);
     if (id.startsWith('yt_')) return id.substring(3);
+    if (id.startsWith('ym_')) return id.substring(3);
     return id;
   }
 
   bool get isSoundCloud => source == 'SoundCloud';
+  bool get isYandexMusic =>
+      source == 'Я.Музыка' || id.startsWith('ym_');
 
   MusicSource get musicSource => MusicSource.fromSourceName(source);
 

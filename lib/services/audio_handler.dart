@@ -26,11 +26,6 @@ class AkoryyAudioHandler extends BaseAudioHandler with SeekHandler {
         RegExp(r'=w\d+-h\d+[^&]*'),
         '=w600-h600-l90-rj',
       );
-    } else if (url.contains('avatars.yandex.net')) {
-      url = url
-          .replaceAll('%%', '600x600')
-          .replaceAll('/200x200', '/600x600')
-          .replaceAll('/400x400', '/600x600');
     }
     return Uri.tryParse(url);
   }

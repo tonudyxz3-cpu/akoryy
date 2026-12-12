@@ -252,9 +252,18 @@ class LibraryService extends ChangeNotifier {
 
   String? _lookupOfflinePath(String trackId) {
     final direct = _offlinePaths[trackId];
-    if (direct != null) return direct;
+    if (direct != null) {
+      if (File(direct).existsSync()) return direct;
+      _offlinePaths.remove(trackId);
+    }
     final safe = _sanitizeTrackIdForFile(trackId);
-    if (safe != null) return _offlinePaths[safe];
+    if (safe != null) {
+      final bySafe = _offlinePaths[safe];
+      if (bySafe != null) {
+        if (File(bySafe).existsSync()) return bySafe;
+        _offlinePaths.remove(safe);
+      }
+    }
     return null;
   }
 

@@ -168,6 +168,24 @@ enum MiniProgressStyle { bottomLine, coverRing, hidden }
 
 enum SwipeAction { disabled, like, addToQueue, playNext, nextTrack, prevTrack }
 
+enum LyricsFontStyle { standard, light, serif, mono }
+
+enum LyricsSyncMode { byWords, byLines, off }
+
+enum LyricsTextStyle { normal, scale, shift, blur, cinema }
+
+enum LyricsAnimationStyle {
+  normal,
+  fade,
+  floatUp,
+  drift,
+  depth,
+  blur,
+  flip3d,
+  bounce,
+  wave,
+}
+
 /// Central persisted customization & UI settings service for akoryy.
 class AppSettingsService extends ChangeNotifier {
   static final AppSettingsService instance = AppSettingsService._();
@@ -219,6 +237,22 @@ class AppSettingsService extends ChangeNotifier {
   String? customPlayerBgPath;
   String? appBgPreset; // null | 'aurora' | 'midnight' | 'sunset' | 'emerald' | 'crimson'
 
+  // --- Текст песни (Lyrics) ---
+  LyricsFontStyle lyricsFontStyle = LyricsFontStyle.standard;
+  LyricsSyncMode lyricsSyncMode = LyricsSyncMode.byWords;
+  LyricsTextStyle lyricsTextStyle = LyricsTextStyle.normal;
+  LyricsAnimationStyle lyricsAnimationStyle = LyricsAnimationStyle.normal;
+  double lyricsOffsetSec = 0.0; // -5.0 .. 5.0
+  bool lyricsDimInactive = true;
+  bool lyricsCentered = true;
+
+  // --- Яндекс Музыка (OAuth token) ---
+  String? yandexMusicToken;
+  String? yandexMusicAccount;
+
+  bool get isYandexMusicEnabled =>
+      yandexMusicToken != null && yandexMusicToken!.trim().isNotEmpty;
+
   bool get hasCustomAppBg {
     if (appBgPreset != null && appBgPreset!.isNotEmpty) return true;
     final p = customAppBgPath;
@@ -264,6 +298,15 @@ class AppSettingsService extends ChangeNotifier {
     customAppBgPath = null;
     customPlayerBgPath = null;
     appBgPreset = null;
+    lyricsFontStyle = LyricsFontStyle.standard;
+    lyricsSyncMode = LyricsSyncMode.byWords;
+    lyricsTextStyle = LyricsTextStyle.normal;
+    lyricsAnimationStyle = LyricsAnimationStyle.normal;
+    lyricsOffsetSec = 0.0;
+    lyricsDimInactive = true;
+    lyricsCentered = false;
+    yandexMusicToken = null;
+    yandexMusicAccount = null;
   }
 
   Future<void> init({String? userId}) async {
@@ -316,6 +359,15 @@ class AppSettingsService extends ChangeNotifier {
         customAppBgPath = map['customAppBgPath'] as String?;
         customPlayerBgPath = map['customPlayerBgPath'] as String?;
         appBgPreset = map['appBgPreset'] as String?;
+        lyricsFontStyle = _enumByName(LyricsFontStyle.values, map['lyricsFontStyle'], LyricsFontStyle.standard);
+        lyricsSyncMode = _enumByName(LyricsSyncMode.values, map['lyricsSyncMode'], LyricsSyncMode.byWords);
+        lyricsTextStyle = _enumByName(LyricsTextStyle.values, map['lyricsTextStyle'], LyricsTextStyle.normal);
+        lyricsAnimationStyle = _enumByName(LyricsAnimationStyle.values, map['lyricsAnimationStyle'], LyricsAnimationStyle.normal);
+        lyricsOffsetSec = ((map['lyricsOffsetSec'] as num?)?.toDouble() ?? 0.0).clamp(-5.0, 5.0);
+        lyricsDimInactive = map['lyricsDimInactive'] as bool? ?? true;
+        lyricsCentered = map['lyricsCentered'] as bool? ?? true;
+        yandexMusicToken = map['yandexMusicToken'] as String?;
+        yandexMusicAccount = map['yandexMusicAccount'] as String?;
       }
     } catch (e) {
       debugPrint('AppSettingsService switchUser error: $e');
@@ -373,6 +425,15 @@ class AppSettingsService extends ChangeNotifier {
         'customAppBgPath': customAppBgPath,
         'customPlayerBgPath': customPlayerBgPath,
         'appBgPreset': appBgPreset,
+        'lyricsFontStyle': lyricsFontStyle.name,
+        'lyricsSyncMode': lyricsSyncMode.name,
+        'lyricsTextStyle': lyricsTextStyle.name,
+        'lyricsAnimationStyle': lyricsAnimationStyle.name,
+        'lyricsOffsetSec': lyricsOffsetSec,
+        'lyricsDimInactive': lyricsDimInactive,
+        'lyricsCentered': lyricsCentered,
+        'yandexMusicToken': yandexMusicToken,
+        'yandexMusicAccount': yandexMusicAccount,
       }));
     } catch (e) {
       debugPrint('AppSettingsService save error: $e');

@@ -25,6 +25,7 @@ import 'services/room_service.dart';
 import 'services/theme_service.dart';
 import 'theme/akoryy_theme.dart';
 import 'widgets/desktop_player_bar.dart';
+import 'widgets/desktop_titlebar.dart';
 import 'widgets/full_player_sheet.dart';
 import 'widgets/mini_player.dart';
 
@@ -95,10 +96,18 @@ class _AkoryyAppState extends State<AkoryyApp> {
       MethodChannel('com.example.akoryy/window');
   final AuthService _authService = AuthService();
   bool? _lastLightOverlay;
+  bool _isFullscreen = false;
 
   void _toggleFullscreen() {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
-      _windowChannel.invokeMethod<void>('toggleFullscreen').catchError((_) {});
+      _windowChannel
+          .invokeMethod<bool>('toggleFullscreen')
+          .then((v) {
+            if (mounted && v != null) {
+              setState(() => _isFullscreen = v);
+            }
+          })
+          .catchError((_) {});
     }
   }
 
@@ -160,13 +169,25 @@ class _AkoryyAppState extends State<AkoryyApp> {
                 : _authService.profile?.accent,
           ),
           builder: (context, child) {
+            final isWindows =
+                !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+            final mq = MediaQuery.of(context);
+            final topBarInset = (isWindows && !_isFullscreen)
+                ? DesktopTitleBarOverlay.height
+                : 0.0;
             Widget content = MediaQuery(
-              data: MediaQuery.of(context).copyWith(
+              data: mq.copyWith(
                 textScaler: TextScaler.linear(cfg.fontScale),
+                padding: mq.padding.copyWith(
+                  top: mq.padding.top + topBarInset,
+                ),
+                viewPadding: mq.viewPadding.copyWith(
+                  top: mq.viewPadding.top + topBarInset,
+                ),
               ),
               child: child ?? const SizedBox.shrink(),
             );
-            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+            if (isWindows) {
               content = CallbackShortcuts(
                 bindings: {
                   const SingleActivator(LogicalKeyboardKey.f11):
@@ -175,34 +196,62 @@ class _AkoryyAppState extends State<AkoryyApp> {
                 child: content,
               );
             }
+            Widget withTitleBar(Widget root) {
+              if (!isWindows || _isFullscreen) return root;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  root,
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: DesktopTitleBarOverlay(
+                      windowChannel: _windowChannel,
+                      isLight: isLight,
+                    ),
+                  ),
+                ],
+              );
+            }
             final hasImageBg = !kIsWeb &&
                 cfg.customAppBgPath != null &&
                 cfg.customAppBgPath!.isNotEmpty &&
                 File(cfg.customAppBgPath!).existsSync();
             if (hasImageBg) {
-              return Stack(
+              return withTitleBar(Stack(
                 fit: StackFit.expand,
                 children: [
-                  ImageFiltered(
-                    imageFilter: ImageFilter.blur(
-                      sigmaX: cfg.bgBlur,
-                      sigmaY: cfg.bgBlur,
-                    ),
-                    child: Image.file(
-                      File(cfg.customAppBgPath!),
-                      fit: BoxFit.cover,
+                  Positioned.fill(
+                    child: ClipRect(
+                      child: ImageFiltered(
+                        imageFilter: ImageFilter.blur(
+                          sigmaX: cfg.bgBlur,
+                          sigmaY: cfg.bgBlur,
+                          tileMode: TileMode.clamp,
+                        ),
+                        child: Image.file(
+                          File(cfg.customAppBgPath!),
+                          fit: BoxFit.cover,
+                          width: double.infinity,
+                          height: double.infinity,
+                          alignment: Alignment.center,
+                        ),
+                      ),
                     ),
                   ),
-                  ColoredBox(
-                    color: Colors.black.withValues(alpha: cfg.bgDim),
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: Colors.black.withValues(alpha: cfg.bgDim),
+                    ),
                   ),
                   content,
                 ],
-              );
+              ));
             }
             final presetGrad = _appBgPresetDecoration(cfg.appBgPreset);
             if (presetGrad != null) {
-              return Stack(
+              return withTitleBar(Stack(
                 fit: StackFit.expand,
                 children: [
                   AnimatedContainer(
@@ -216,27 +265,40 @@ class _AkoryyAppState extends State<AkoryyApp> {
                     ),
                   content,
                 ],
-              );
+              ));
             }
             if (themeMode == AppThemeMode.liquid) {
-              return DecoratedBox(
-                decoration: const BoxDecoration(
+              final topGlow = Color.lerp(
+                cfg.palette.darkElevatedTint,
+                cfg.palette.accentColor,
+                cfg.palette.isMonochrome ? 0.08 : 0.22,
+              )!;
+              final mid = Color.lerp(
+                cfg.palette.darkBgTint,
+                cfg.palette.darkSurfaceTint,
+                0.55,
+              )!;
+              final deep = Color.lerp(
+                cfg.palette.darkBgTint,
+                const Color(0xFF05070B),
+                0.65,
+              )!;
+              return withTitleBar(AnimatedContainer(
+                duration: const Duration(milliseconds: 350),
+                curve: Curves.easeOutCubic,
+                decoration: BoxDecoration(
                   gradient: RadialGradient(
-                    center: Alignment(-0.4, -0.75),
+                    center: const Alignment(-0.4, -0.75),
                     radius: 1.45,
-                    colors: [
-                      Color(0xFF1A2233),
-                      Color(0xFF0C1018),
-                      Color(0xFF05070B),
-                    ],
+                    colors: [topGlow, mid, deep],
                   ),
                 ),
                 child: content,
-              );
+              ));
             }
             if (dynamicActive) {
               final pal = CoverPaletteService.instance.activePalette!;
-              return AnimatedContainer(
+              return withTitleBar(AnimatedContainer(
                 duration: const Duration(milliseconds: 420),
                 curve: Curves.easeOutCubic,
                 decoration: BoxDecoration(
@@ -253,9 +315,9 @@ class _AkoryyAppState extends State<AkoryyApp> {
                   ),
                 ),
                 child: content,
-              );
+              ));
             }
-            return content;
+            return withTitleBar(content);
           },
           home: MainShell(
             audioHandler: widget.audioHandler,
@@ -650,14 +712,24 @@ class _DesktopSidebar extends StatelessWidget {
             ? 256.0
             : (screenW >= 1280 ? 232.0 : 204.0));
 
-    return Container(
-      width: sidebarWidth,
-      decoration: BoxDecoration(
-        color: AkoryyColors.solidSurface.withValues(alpha: 0.88),
-        border: Border(
-          right: BorderSide(color: AkoryyColors.border, width: 1),
+    final hasTranslucentBg = AppSettingsService.instance.hasCustomAppBg ||
+        ThemeService.instance.mode == AppThemeMode.liquid;
+
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(
+          sigmaX: hasTranslucentBg ? 18 : 0,
+          sigmaY: hasTranslucentBg ? 18 : 0,
         ),
-      ),
+        child: Container(
+          width: sidebarWidth,
+          decoration: BoxDecoration(
+            color: AkoryyColors.solidSurface
+                .withValues(alpha: hasTranslucentBg ? 0.45 : 0.92),
+            border: Border(
+              right: BorderSide(color: AkoryyColors.border, width: 1),
+            ),
+          ),
       child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 20, 14, 16),
@@ -759,6 +831,8 @@ class _DesktopSidebar extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
         ),
       ),
     );

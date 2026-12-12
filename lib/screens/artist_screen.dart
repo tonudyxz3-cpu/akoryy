@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/track.dart';
+import '../services/app_settings_service.dart';
 import '../services/library_service.dart';
 import '../services/music_service.dart';
 import '../services/player_controller.dart';
@@ -62,22 +63,37 @@ class _ArtistScreenState extends State<ArtistScreen> {
       String? targetId = widget.artistId ?? profile?.id;
 
       if (targetId == null) {
-        final candidates =
-            await widget.musicService.searchSoundCloudArtists(widget.artistName);
-        if (candidates.isNotEmpty) {
-          profile = candidates.first;
-          targetId = profile.id;
+        if (AppSettingsService.instance.isYandexMusicEnabled) {
+          final ymCandidates = await widget.musicService
+              .searchYandexMusicArtists(widget.artistName);
+          if (ymCandidates.isNotEmpty) {
+            profile = ymCandidates.first;
+            targetId = profile.id;
+          }
+        }
+        if (targetId == null) {
+          final candidates = await widget.musicService
+              .searchSoundCloudArtists(widget.artistName);
+          if (candidates.isNotEmpty) {
+            profile = candidates.first;
+            targetId = profile.id;
+          }
         }
       }
 
       List<TrackItem> tracks = [];
       if (targetId != null) {
+        final isYandex = targetId.startsWith('ym_');
         final results = await Future.wait([
           if (profile == null)
-            widget.musicService.getSoundCloudArtistProfile(targetId)
+            isYandex
+                ? widget.musicService.getYandexArtistProfile(targetId)
+                : widget.musicService.getSoundCloudArtistProfile(targetId)
           else
             Future.value(profile),
-          widget.musicService.getSoundCloudArtistTracks(targetId),
+          isYandex
+              ? widget.musicService.getYandexArtistTracks(targetId)
+              : widget.musicService.getSoundCloudArtistTracks(targetId),
         ]);
         profile = (results[0] as ArtistProfile?) ?? profile;
         tracks = results[1] as List<TrackItem>;
@@ -193,7 +209,16 @@ class _ArtistScreenState extends State<ArtistScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'SoundCloud • ${_formatCount(profile.followersCount)} ${S.t('подписчиков', 'followers')}',
+                            () {
+                              final isYandex = profile.id.startsWith('ym_');
+                              final sourceLabel = isYandex
+                                  ? S.t('Яндекс Музыка', 'Yandex Music')
+                                  : 'SoundCloud';
+                              if (profile.followersCount > 0) {
+                                return '$sourceLabel • ${_formatCount(profile.followersCount)} ${S.t('подписчиков', 'followers')}';
+                              }
+                              return sourceLabel;
+                            }(),
                             style: TextStyle(
                               fontSize: 13,
                               color: AkoryyColors.textSecondary,
@@ -285,7 +310,7 @@ class _ArtistScreenState extends State<ArtistScreen> {
                         padding: EdgeInsets.all(32),
                         child: Center(
                           child: Text(
-                            S.t('У этого исполнителя на SoundCloud нет доступных треков', 'No available SoundCloud tracks for this artist'),
+                            S.t('У этого исполнителя нет доступных треков', 'No available tracks for this artist'),
                             textAlign: TextAlign.center,
                             style: TextStyle(color: AkoryyColors.textSecondary),
                           ),
@@ -351,7 +376,9 @@ class _ArtistScreenState extends State<ArtistScreen> {
                                   return _CompactPopularRow(
                                     rank: rank,
                                     track: track,
-                                    playsLabel: _formatCount(track.playbackCount),
+                                    playsLabel: track.playbackCount > 0
+                                        ? _formatCount(track.playbackCount)
+                                        : null,
                                     isCurrent: isCurrent,
                                     isPlaying:
                                         isCurrent && widget.player.isPlaying,
@@ -491,7 +518,7 @@ class _ArtistAllTracksScreen extends StatelessWidget {
 class _CompactPopularRow extends StatelessWidget {
   final int rank;
   final TrackItem track;
-  final String playsLabel;
+  final String? playsLabel;
   final bool isCurrent;
   final bool isPlaying;
   final VoidCallback onTap;
@@ -500,7 +527,7 @@ class _CompactPopularRow extends StatelessWidget {
   const _CompactPopularRow({
     required this.rank,
     required this.track,
-    required this.playsLabel,
+    this.playsLabel,
     required this.isCurrent,
     required this.isPlaying,
     required this.onTap,
@@ -518,9 +545,15 @@ class _CompactPopularRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
           color: isCurrent
-              ? AkoryyColors.elevated.withValues(alpha: 0.75)
-              : AkoryyColors.surface.withValues(alpha: 0.55),
+              ? AkoryyColors.elevated
+              : AkoryyColors.surface,
           borderRadius: BorderRadius.circular(12),
+          border: isCurrent
+              ? Border.all(
+                  color: AkoryyColors.accent.withValues(alpha: 0.25),
+                  width: 0.8,
+                )
+              : null,
         ),
         child: Row(
           children: [
@@ -560,7 +593,9 @@ class _CompactPopularRow extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '$playsLabel ${S.t('просл.', 'plays')} • ${track.duration}',
+                    playsLabel != null
+                        ? '$playsLabel ${S.t('просл.', 'plays')} • ${track.duration}'
+                        : '${track.artist} • ${track.duration}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

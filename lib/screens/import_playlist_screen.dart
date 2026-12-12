@@ -11,35 +11,11 @@ import '../theme/akoryy_theme.dart';
 enum _ImportStep { choose, byLink, byText }
 
 enum _ImportPlatform {
-  yandex(
-    shortLabel: 'Яндекс',
-    hint: 'https://music.yandex.ru/.../playlists/...',
-    badgeColor: Color(0xFFFFCC00),
-    icon: Icons.music_note_rounded,
-  ),
   youtubeMusic(
     shortLabel: 'YT Music',
     hint: 'https://music.youtube.com/playlist?list=...',
     badgeColor: Color(0xFFFF4E45),
     icon: Icons.play_circle_filled_rounded,
-  ),
-  spotify(
-    shortLabel: 'Spotify',
-    hint: 'https://open.spotify.com/playlist/...',
-    badgeColor: Color(0xFF1DB954),
-    icon: Icons.album_rounded,
-  ),
-  deezer(
-    shortLabel: 'Deezer',
-    hint: 'https://www.deezer.com/playlist/...',
-    badgeColor: Color(0xFFA238FF),
-    icon: Icons.equalizer_rounded,
-  ),
-  vkMusic(
-    shortLabel: 'VK',
-    hint: 'https://vk.com/music/playlist/...',
-    badgeColor: Color(0xFF0077FF),
-    icon: Icons.audiotrack_rounded,
   ),
   soundcloud(
     shortLabel: 'SoundCloud',
@@ -97,23 +73,6 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
     if (lower.contains('youtube.com') || lower.contains('youtu.be')) {
       return _ImportPlatform.youtubeMusic;
     }
-    if (lower.contains('music.yandex') ||
-        lower.contains('yandex.ru/music') ||
-        lower.contains('ya.cc') ||
-        lower.contains('clck.ru')) {
-      return _ImportPlatform.yandex;
-    }
-    if (lower.contains('spotify.com')) return _ImportPlatform.spotify;
-    if (lower.contains('deezer.com') ||
-        lower.contains('deezer.page.link') ||
-        lower.contains('dzr.page.link')) {
-      return _ImportPlatform.deezer;
-    }
-    if (lower.contains('vk.com/music') ||
-        lower.contains('vk.com/audio') ||
-        lower.contains('vk.ru/music')) {
-      return _ImportPlatform.vkMusic;
-    }
     return null;
   }
 
@@ -169,57 +128,6 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
           errorMessage = res.error;
         case _ImportPlatform.youtubeMusic:
           imported = await widget.musicService.importYouTubePlaylist(raw);
-        case _ImportPlatform.yandex:
-          final res = await widget.musicService.importYandexMusicPlaylist(
-            raw,
-            preferSoundCloud: true,
-            onProgress: (done, total) {
-              if (mounted) {
-                setState(() => _statusText =
-                    '${S.t('Яндекс Музыка', 'Yandex Music')}: $done / $total');
-              }
-            },
-          );
-          imported = res.tracks;
-          detectedTitle = res.title;
-          errorMessage = res.error;
-        case _ImportPlatform.spotify:
-          final res = await widget.musicService.importSpotifyPlaylist(
-            raw,
-            preferSoundCloud: true,
-            onProgress: (done, total) {
-              if (mounted) {
-                setState(() => _statusText = 'Spotify: $done / $total');
-              }
-            },
-          );
-          imported = res.tracks;
-          detectedTitle = res.title;
-          errorMessage = res.error;
-        case _ImportPlatform.deezer:
-          final res = await widget.musicService.importDeezerPlaylist(
-            raw,
-            onProgress: (done, total) {
-              if (mounted) {
-                setState(() => _statusText = 'Deezer: $done / $total');
-              }
-            },
-          );
-          imported = res.tracks;
-          detectedTitle = res.title;
-          errorMessage = res.error;
-        case _ImportPlatform.vkMusic:
-          final res = await widget.musicService.importVkMusicPlaylist(
-            raw,
-            onProgress: (done, total) {
-              if (mounted) {
-                setState(() => _statusText = 'VK Музыка: $done / $total');
-              }
-            },
-          );
-          imported = res.tracks;
-          detectedTitle = res.title;
-          errorMessage = res.error;
       }
 
       if (!mounted) return;
@@ -401,8 +309,8 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              S.t('Поддерживается импорт со всех 6 площадок',
-                  'Supports importing from all 6 platforms'),
+              S.t('Поддерживается импорт с YouTube Music и SoundCloud',
+                  'Supports importing from YouTube Music and SoundCloud'),
               style: TextStyle(fontSize: 14, color: AkoryyColors.textSecondary),
             ),
           ],
@@ -445,8 +353,8 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
             _ImportModeCard(
               icon: Icons.link_rounded,
               title: S.t('Импорт плейлиста', 'Import playlist'),
-              subtitle: S.t('Вставьте ссылку с любой из 6 площадок',
-                  'Paste a playlist link from any of the 6 platforms'),
+              subtitle: S.t('Вставьте ссылку с YouTube Music или SoundCloud',
+                  'Paste a playlist link from YouTube Music or SoundCloud'),
               onTap: () => setState(() => _step = _ImportStep.byLink),
             ),
             const SizedBox(height: 10),
@@ -477,7 +385,7 @@ class _ImportPlaylistScreenState extends State<ImportPlaylistScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Яндекс • YT Music • Spotify • Deezer • VK • SoundCloud',
+              'YT Music • SoundCloud',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12.5, color: AkoryyColors.textSecondary),
             ),
@@ -770,7 +678,7 @@ class _PlatformPickerGrid extends StatelessWidget {
       child: Wrap(
         spacing: 6,
         runSpacing: 6,
-        children: MusicSource.values.map((src) {
+        children: AkoryyMusicService.availableSources.map((src) {
           final isSel = src == selected;
           return GestureDetector(
             onTap: () => onSelected(src),

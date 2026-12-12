@@ -37,6 +37,7 @@ class FlutterWindow : public Win32Window {
       window_channel_;
   bool is_fullscreen_ = false;
   DWORD saved_style_ = 0;
+  DWORD saved_ex_style_ = 0;
   WINDOWPLACEMENT saved_placement_{sizeof(WINDOWPLACEMENT)};
 };
 
